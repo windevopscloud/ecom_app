@@ -1,0 +1,87 @@
+name: ci-build
+
+# Builds the service images and pushes them to ECR as ecom-<service>:<short commit sha>.
+# Push to main builds only the services that changed (all of them when libs/ or docker/ changed).
+# Run it by hand with a service name, or "all".
+on:
+  push:
+    branches: [main]
+    paths:
+      - "services/**"
+      - "libs/**"
+      - "docker/**"
+  workflow_dispatch:
+    inputs:
+      service:
+        description: "Service name (catalog, cart, order, payment, inventory, delivery, driver, notification, backoffice) or all"
+        required: true
+        default: "all"
+
+env:
+  AWS_REGION: us-east-1
+  AWS_DEFAULT_REGION: us-east-1
+  ALL_SERVICES: '["catalog","cart","order","payment","inventory","delivery","driver","notification","backoffice"]'
+
+jobs:
+  select:
+    runs-on: ecom_app-runner
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+
+      - name: Pick services
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_SERVICE: ${{ github.event.inputs.service }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "$INPUT_SERVICE" = "all" ]; then
+              LIST="$ALL_SERVICES"
+            else
+              LIST=$(jq -nc --arg s "$INPUT_SERVICE" --argjson all "$ALL_SERVICES" '[$all[] | select(. == $s)]')
+            fi
+          else
+            CHANGED=$(git diff --name-only HEAD~1 HEAD)
+            if echo "$CHANGED" | grep -qE '^(libs|docker)/'; then
+              LIST="$ALL_SERVICES"
+            else
+              LIST=$(echo "$CHANGED" | grep -E '^services/' | cut -d/ -f2 | sort -u | jq -R . | jq -sc --argjson all "$ALL_SERVICES" '[.[] as $s | $all[] | select(. == $s)]')
+            fi
+          fi
+          [ -z "$LIST" ] && LIST='[]'
+          if [ "$(echo "$LIST" | jq 'length')" = "0" ]; then
+            echo "Nothing to build (input: '$INPUT_SERVICE')"; fi
+          echo "matrix=$(jq -nc --argjson l "$LIST" '{service: $l}')" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: select
+    if: ${{ fromJson(needs.select.outputs.matrix).service[0] != null }}
+    runs-on: ecom_app-runner
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix: ${{ fromJson(needs.select.outputs.matrix) }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Build and push ${{ matrix.service }}
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          TAG="${GITHUB_SHA::7}"
+          IMAGE="${REGISTRY}/ecom-${SERVICE}:${TAG}"
+
+          aws ecr get-login-password --region "$AWS_REGION" | \
+            docker login --username AWS --password-stdin "$REGISTRY"
+          docker build -f docker/Dockerfile --build-arg SERVICE="$SERVICE" -t "$IMAGE" .
+          docker push "$IMAGE"
+          docker logout "$REGISTRY" || true
+          echo "Pushed ${IMAGE}" >> "$GITHUB_STEP_SUMMARY"

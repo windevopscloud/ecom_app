@@ -1,0 +1,6 @@
+apiVersion: v2
+name: service
+description: Generic chart for an ecom service (Deployment, Service, ServiceAccount, HPA). The release name is the service name, so the in-cluster address is <release>.<namespace>.svc:8080
+type: application
+version: 0.1.0
+appVersion: "1.0"

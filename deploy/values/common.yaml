@@ -1,0 +1,13 @@
+# Applied to every service
+env:
+  ENVIRONMENT: dev
+  LOG_LEVEL: INFO
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { memory: 256Mi }
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 70
+nodeSelector: {}

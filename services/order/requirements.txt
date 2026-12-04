@@ -1,0 +1,1 @@
+# service-specific packages (datastore and Kafka clients) are added here; fastapi and uvicorn come from ecom-common

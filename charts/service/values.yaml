@@ -1,0 +1,36 @@
+image:
+  registry: ""          # <account>.dkr.ecr.<region>.amazonaws.com, set by the deploy workflow
+  repository: ""        # e.g. ecom-catalog
+  tag: ""               # set by the deploy workflow
+  pullPolicy: IfNotPresent
+
+replicaCount: 1         # used only when autoscaling is off
+containerPort: 8080
+
+service:
+  port: 8080
+
+env: {}                 # plain environment variables
+
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { memory: 256Mi }
+
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 70
+
+probes:
+  livenessPath: /healthz
+  readinessPath: /readyz
+
+serviceAccount:
+  create: true
+  annotations: {}
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

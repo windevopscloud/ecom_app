@@ -1,0 +1,3 @@
+# Payments with Stripe (test mode) and the Stripe webhook
+image:
+  repository: ecom-payment

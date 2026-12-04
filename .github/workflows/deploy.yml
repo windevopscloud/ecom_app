@@ -1,0 +1,63 @@
+name: deploy
+
+# Installs or upgrades a service in the ecom namespace with the shared chart (charts/service).
+# The tag is the image tag that ci-build pushed (the short commit sha).
+on:
+  workflow_dispatch:
+    inputs:
+      service:
+        description: "Service name (catalog, cart, order, payment, inventory, delivery, driver, notification, backoffice) or all"
+        required: true
+        default: "catalog"
+      tag:
+        description: "Image tag (short commit sha pushed by ci-build)"
+        required: true
+
+env:
+  AWS_REGION: us-east-1
+  AWS_DEFAULT_REGION: us-east-1
+  CLUSTER_NAME: ecom-eks-cluster
+  NAMESPACE: ecom
+  ALL_SERVICES: "catalog cart order payment inventory delivery driver notification backoffice"
+
+jobs:
+  deploy:
+    runs-on: ecom_app-runner
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Validate input
+        env:
+          SERVICE: ${{ github.event.inputs.service }}
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if [ "$SERVICE" != "all" ] && ! echo " $ALL_SERVICES " | grep -q " $SERVICE "; then
+            echo "Unknown service '$SERVICE'"; exit 1
+          fi
+          echo "$TAG" | grep -Eq '^[A-Za-z0-9_.-]+$' || { echo "Bad tag '$TAG'"; exit 1; }
+
+      - name: Connect to the cluster
+        run: |
+          aws eks update-kubeconfig --region "$AWS_REGION" --name "$CLUSTER_NAME"
+          kubectl get ns "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+
+      - name: Helm upgrade
+        env:
+          SERVICE: ${{ github.event.inputs.service }}
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          if [ "$SERVICE" = "all" ]; then LIST="$ALL_SERVICES"; else LIST="$SERVICE"; fi
+          for S in $LIST; do
+            echo "== $S =="
+            helm upgrade --install "$S" charts/service \
+              --namespace "$NAMESPACE" \
+              -f deploy/values/common.yaml \
+              -f "deploy/values/${S}.yaml" \
+              --set image.registry="$REGISTRY" \
+              --set image.tag="$TAG" \
+              --wait --timeout 5m
+          done
+          kubectl -n "$NAMESPACE" get pods,hpa

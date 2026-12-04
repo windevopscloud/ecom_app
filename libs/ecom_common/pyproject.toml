@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ecom-common"
+version = "0.1.0"
+description = "Shared FastAPI setup for the ecom services: app factory, health endpoints, JSON logging"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115,<1.0",
+  "uvicorn[standard]>=0.30,<1.0",
+]
+
+[tool.setuptools]
+packages = ["ecom_common"]
