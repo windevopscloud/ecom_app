@@ -1,7 +1,7 @@
 name: deploy
 
 # Installs or upgrades a service in the ecom namespace with the shared chart (charts/service).
-# The tag is the image tag that ci-build pushed (the short commit sha).
+# The tag is the image tag that ci-build pushed (the short commit sha), or "latest" for the newest image in each service's ECR repo.
 on:
   workflow_dispatch:
     inputs:
@@ -10,8 +10,9 @@ on:
         required: true
         default: "catalog"
       tag:
-        description: "Image tag (short commit sha pushed by ci-build)"
+        description: "Image tag (short commit sha pushed by ci-build), or latest = newest image in each ECR repo"
         required: true
+        default: "latest"
 
 env:
   AWS_REGION: us-east-1
@@ -51,13 +52,23 @@ jobs:
           REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
           if [ "$SERVICE" = "all" ]; then LIST="$ALL_SERVICES"; else LIST="$SERVICE"; fi
           for S in $LIST; do
-            echo "== $S =="
+            if [ "$TAG" = "latest" ]; then
+              # newest pushed image that has a tag
+              USE_TAG=$(aws ecr describe-images --repository-name "ecom-${S}" --region "$AWS_REGION" \
+                --query 'sort_by(imageDetails[?imageTags!=`null`], &imagePushedAt)[-1].imageTags[0]' --output text 2>/dev/null || true)
+              if [ -z "$USE_TAG" ] || [ "$USE_TAG" = "None" ]; then
+                echo "No tagged image in ecom-${S}, skipping"; continue
+              fi
+            else
+              USE_TAG="$TAG"
+            fi
+            echo "== $S (tag $USE_TAG) =="
             helm upgrade --install "$S" charts/service \
               --namespace "$NAMESPACE" \
               -f deploy/values/common.yaml \
               -f "deploy/values/${S}.yaml" \
-              --set image.registry="$REGISTRY" \
-              --set image.tag="$TAG" \
+              --set-string image.registry="$REGISTRY" \
+              --set-string image.tag="$USE_TAG" \
               --wait --timeout 5m
           done
           kubectl -n "$NAMESPACE" get pods,hpa

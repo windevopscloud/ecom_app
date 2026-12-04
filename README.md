@@ -24,7 +24,8 @@ uvicorn app.main:app --port 8080
 
 ## Build and deploy
 1. `ci-build` pushes `ecom-<service>:<short sha>` to ECR (runs on push to main for changed services, or by hand).
-2. `deploy` with the service name and that tag runs `helm upgrade --install` in namespace `ecom`.
+2. `deploy` with the service name (or `all`) and that tag runs `helm upgrade --install` in namespace `ecom`.
+   Tag `latest` (the default) uses the newest tagged image in each service's ECR repo; services with no image yet are skipped.
 
 Runner needs: Docker, AWS CLI, kubectl, helm, and access to the EKS cluster
 (check with `aws eks update-kubeconfig --name ecom-eks-cluster --region us-east-1 && kubectl get ns`).

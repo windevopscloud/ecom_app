@@ -14,5 +14,5 @@ app.kubernetes.io/name: {{ include "service.name" . }}
 {{- end -}}
 
 {{- define "service.image" -}}
-{{- printf "%s/%s:%s" .Values.image.registry .Values.image.repository .Values.image.tag -}}
+{{- printf "%s/%s:%s" (toString .Values.image.registry) (toString .Values.image.repository) (toString .Values.image.tag) -}}
 {{- end -}}
