@@ -1,3 +1,6 @@
 # Payments with Stripe (test mode) and the Stripe webhook
 image:
   repository: ecom-payment
+env:
+  POSTGRES_SECRET_NAME: ecom/dev/postgres/payment
+  RABBITMQ_SECRET_NAME: ecom/dev/rabbitmq/payment

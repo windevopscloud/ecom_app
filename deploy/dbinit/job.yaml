@@ -1,0 +1,42 @@
+# One-time database setup job (run by the db-init workflow). __PLACEHOLDERS__ are filled in by the workflow.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dbinit
+  namespace: ecom
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::__ACCOUNT__:role/__CLUSTER__-dbinit
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: dbinit-__TARGET__
+  namespace: ecom
+  labels:
+    app.kubernetes.io/name: dbinit
+    app.kubernetes.io/part-of: ecom
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dbinit
+    spec:
+      serviceAccountName: dbinit
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: dbinit
+          image: __REGISTRY__/ecom-dbinit:__TAG__
+          command: ["python", "-m", "app.main", "__TARGET__"]
+          env:
+            - name: CASSANDRA_ADMIN_SECRET_NAME
+              value: ecom/dev/cassandra/ecomadmin
+            - name: POSTGRES_SECRET_PREFIX
+              value: ecom/dev/postgres
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }

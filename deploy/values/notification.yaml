@@ -1,3 +1,8 @@
 # Email and SMS notifications (staff)
 image:
   repository: ecom-notification
+env:
+  MONGO_SECRET_NAME: ecom/dev/mongo/notification
+  MONGO_DB: ecom_notification
+  RABBITMQ_SECRET_NAME: ecom/dev/rabbitmq/notification
+  CASSANDRA_SECRET_NAME: ecom/dev/cassandra/notification

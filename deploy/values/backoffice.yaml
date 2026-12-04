@@ -1,3 +1,6 @@
 # Backoffice console API: complaints, returns, payment issues (staff)
 image:
   repository: ecom-backoffice
+env:
+  MONGO_SECRET_NAME: ecom/dev/mongo/backoffice
+  MONGO_DB: ecom_backoffice

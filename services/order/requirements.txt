@@ -1,1 +1,5 @@
-# service-specific packages (datastore and Kafka clients) are added here; fastapi and uvicorn come from ecom-common
+# service-specific packages (datastore and Kafka clients) are added here; fastapi, uvicorn and boto3 come from ecom-common
+psycopg[binary]>=3.2,<4.0
+redis>=5.0,<6.0
+pika>=1.3,<2.0
+cassandra-driver>=3.29,<4.0

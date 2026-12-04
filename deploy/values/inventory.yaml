@@ -1,3 +1,5 @@
 # Stock levels (staff)
 image:
   repository: ecom-inventory
+env:
+  POSTGRES_SECRET_NAME: ecom/dev/postgres/inventory

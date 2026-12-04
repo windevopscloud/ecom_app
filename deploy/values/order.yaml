@@ -1,3 +1,8 @@
 # Orders: placed by customers, managed by staff
 image:
   repository: ecom-order
+env:
+  POSTGRES_SECRET_NAME: ecom/dev/postgres/order
+  RABBITMQ_SECRET_NAME: ecom/dev/rabbitmq/order
+  CASSANDRA_SECRET_NAME: ecom/dev/cassandra/order
+  REDIS_SECRET_NAME: ecom/dev/redis

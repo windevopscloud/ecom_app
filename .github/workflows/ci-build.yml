@@ -13,14 +13,14 @@ on:
   workflow_dispatch:
     inputs:
       service:
-        description: "Service name (catalog, cart, order, payment, inventory, delivery, driver, notification, backoffice) or all"
+        description: "Service name (catalog, cart, order, payment, inventory, delivery, driver, notification, backoffice, dbinit) or all"
         required: true
         default: "all"
 
 env:
   AWS_REGION: us-east-1
   AWS_DEFAULT_REGION: us-east-1
-  ALL_SERVICES: '["catalog","cart","order","payment","inventory","delivery","driver","notification","backoffice"]'
+  ALL_SERVICES: '["catalog","cart","order","payment","inventory","delivery","driver","notification","backoffice","dbinit"]'
 
 jobs:
   select:

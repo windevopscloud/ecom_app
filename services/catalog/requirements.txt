@@ -1,2 +1,3 @@
 # service-specific packages (datastore and Kafka clients) are added here; fastapi, uvicorn and boto3 come from ecom-common
 pymongo>=4.8,<5.0
+redis>=5.0,<6.0

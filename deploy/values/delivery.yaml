@@ -1,3 +1,6 @@
 # Delivery tracking for customers and staff
 image:
   repository: ecom-delivery
+env:
+  RABBITMQ_SECRET_NAME: ecom/dev/rabbitmq/delivery
+  CASSANDRA_SECRET_NAME: ecom/dev/cassandra/delivery

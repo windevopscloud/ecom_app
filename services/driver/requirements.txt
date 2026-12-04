@@ -1,1 +1,2 @@
-# service-specific packages (datastore and Kafka clients) are added here; fastapi and uvicorn come from ecom-common
+# service-specific packages (datastore and Kafka clients) are added here; fastapi, uvicorn and boto3 come from ecom-common
+cassandra-driver>=3.29,<4.0

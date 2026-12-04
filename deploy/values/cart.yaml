@@ -1,3 +1,5 @@
 # Shopping cart per customer
 image:
   repository: ecom-cart
+env:
+  REDIS_SECRET_NAME: ecom/dev/redis

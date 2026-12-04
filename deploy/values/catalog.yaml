@@ -4,3 +4,4 @@ image:
 env:
   MONGO_SECRET_NAME: ecom/dev/mongo/catalog
   MONGO_DB: ecom_catalog
+  REDIS_SECRET_NAME: ecom/dev/redis

@@ -15,6 +15,10 @@ RUN pip install -r /tmp/requirements.txt /tmp/ecom_common && rm -rf /tmp/ecom_co
 
 COPY services/${SERVICE}/app /srv/app
 
+# RDS CA bundle, so Postgres connections can use sslmode=verify-full (build needs internet access)
+RUN python -c "import urllib.request as u; u.urlretrieve('https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem', '/etc/ssl/rds-global-bundle.pem')" \
+    && chmod 644 /etc/ssl/rds-global-bundle.pem
+
 RUN useradd --system --uid 10001 --no-create-home app
 USER 10001
 

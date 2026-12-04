@@ -1,3 +1,5 @@
 # Delivery drivers and their locations (staff)
 image:
   repository: ecom-driver
+env:
+  CASSANDRA_SECRET_NAME: ecom/dev/cassandra/driver

@@ -7,7 +7,9 @@ services/<name>/     app/main.py, requirements.txt, tests/    one folder per ser
 libs/ecom_common/    shared app factory: /healthz, /readyz, JSON logs
 docker/Dockerfile    one Dockerfile for all services (--build-arg SERVICE=<name>)
 charts/service/      shared Helm chart: Deployment, Service, ServiceAccount, HPA
-deploy/values/       common.yaml plus one file per service
+deploy/values/       common.yaml plus one file per service (env holds the Secrets Manager names of its datastore logins)
+deploy/dbinit/       Job manifest for the one-time database setup
+services/dbinit/     SQL and CQL scripts (app/db/postgres/<service>/*.sql, app/db/cassandra/*.cql) and the job code
 .github/workflows/   ci-build (image to ECR), deploy (helm upgrade)
 ```
 
@@ -21,6 +23,12 @@ pip install -r requirements-dev.txt ./libs/ecom_common
 cd services/catalog && python -m pytest
 uvicorn app.main:app --port 8080
 ```
+
+## Databases
+Scripts: `services/dbinit/app/db/`. The `db-init` workflow (target postgres, cassandra or all) runs them in a one-time Job that is the only
+workload using admin logins; services connect with their own logins (`ecom_common.datastores`) and have no admin rights.
+Add a numbered file (`002_*.sql`) for a schema change: Postgres files are applied once each (tracked in `schema_migrations`).
+Each service serves `/dbcheck` (inside the cluster only) that tests its configured datastores.
 
 ## Build and deploy
 1. `ci-build` pushes `ecom-<service>:<short sha>` to ECR (runs on push to main for changed services, or by hand).

@@ -5,6 +5,7 @@ import os
 import sys
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 
 class JsonFormatter(logging.Formatter):
@@ -54,5 +55,13 @@ def create_app(service: str) -> FastAPI:
     def readyz() -> dict:
         # datastore checks are added per service when the clients are wired in
         return {"status": "ready"}
+
+    @app.get("/dbcheck", include_in_schema=False)
+    def dbcheck() -> JSONResponse:
+        """Connection test for each configured datastore. Not under /api, so it is not routed from outside the cluster."""
+        from ecom_common.datastores import run_checks
+
+        results, ok = run_checks()
+        return JSONResponse(results, status_code=200 if ok else 503)
 
     return app

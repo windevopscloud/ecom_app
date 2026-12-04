@@ -1,0 +1,66 @@
+name: db-init
+
+# Creates the Postgres roles/databases/tables and the Cassandra keyspaces/tables/grants with a one-time Job in the ecom namespace.
+# The Job runs the ecom-dbinit image (the only workload that uses the admin logins). Safe to run again.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "postgres, cassandra or all"
+        required: true
+        default: "all"
+      tag:
+        description: "ecom-dbinit image tag (short commit sha from ci-build), or latest"
+        required: true
+        default: "latest"
+
+env:
+  AWS_REGION: us-east-1
+  AWS_DEFAULT_REGION: us-east-1
+  CLUSTER_NAME: ecom-eks-cluster
+  NAMESPACE: ecom
+
+jobs:
+  dbinit:
+    runs-on: ecom_app-runner
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Validate input
+        env:
+          TARGET: ${{ github.event.inputs.target }}
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          case "$TARGET" in postgres|cassandra|all) ;; *) echo "Unknown target '$TARGET'"; exit 1;; esac
+          echo "$TAG" | grep -Eq '^[A-Za-z0-9_.-]+$' || { echo "Bad tag '$TAG'"; exit 1; }
+
+      - name: Connect to the cluster
+        run: |
+          aws eks update-kubeconfig --region "$AWS_REGION" --name "$CLUSTER_NAME"
+          kubectl get ns "$NAMESPACE" >/dev/null 2>&1 || kubectl create namespace "$NAMESPACE"
+
+      - name: Run the job
+        env:
+          TARGET: ${{ github.event.inputs.target }}
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          if [ "$TAG" = "latest" ]; then
+            TAG=$(aws ecr describe-images --repository-name ecom-dbinit --region "$AWS_REGION" \
+              --query 'sort_by(imageDetails[?imageTags!=`null`],&imagePushedAt)[-1].imageTags[0]' --output text)
+            if [ -z "$TAG" ] || [ "$TAG" = "None" ]; then echo "No tagged image in ecom-dbinit: run ci-build for dbinit first"; exit 1; fi
+          fi
+          if [ "$TARGET" = "all" ]; then TARGETS="postgres cassandra"; else TARGETS="$TARGET"; fi
+          for T in $TARGETS; do
+            echo "== dbinit $T (tag $TAG) =="
+            kubectl -n "$NAMESPACE" delete job "dbinit-$T" --ignore-not-found
+            sed -e "s|__ACCOUNT__|$ACCOUNT_ID|g" -e "s|__CLUSTER__|$CLUSTER_NAME|g" -e "s|__REGISTRY__|$REGISTRY|g" \
+                -e "s|__TAG__|$TAG|g" -e "s|__TARGET__|$T|g" deploy/dbinit/job.yaml | kubectl apply -f -
+            if ! kubectl -n "$NAMESPACE" wait --for=condition=complete "job/dbinit-$T" --timeout=300s; then
+              kubectl -n "$NAMESPACE" logs "job/dbinit-$T" --tail=100 || true
+              exit 1
+            fi
+            kubectl -n "$NAMESPACE" logs "job/dbinit-$T"
+          done
