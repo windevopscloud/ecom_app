@@ -58,7 +58,11 @@ def postgres_connection():
 def cassandra_session(keyspace: str | None = None):
     from cassandra.auth import PlainTextAuthProvider
     from cassandra.cluster import Cluster
-    from cassandra.io.asyncioreactor import AsyncioConnection
+    try:
+        # libev handles TLS reliably; the asyncio reactor hangs on TLS handshake
+        from cassandra.io.libevreactor import LibevConnection as AsyncioConnection
+    except Exception:
+        from cassandra.io.asyncioreactor import AsyncioConnection
 
     s = get_json_secret(os.environ["CASSANDRA_SECRET_NAME"])
     # the driver also connects to the pod IP it learns from the cluster, which is not in the certificate: verify the CA, not the name
