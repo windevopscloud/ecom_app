@@ -69,6 +69,7 @@ jobs:
               -f "deploy/values/${S}.yaml" \
               --set-string image.registry="$REGISTRY" \
               --set-string image.tag="$USE_TAG" \
+              --set-string "serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::${ACCOUNT_ID}:role/${CLUSTER_NAME}-${S}" \
               --wait --timeout 5m
           done
           kubectl -n "$NAMESPACE" get pods,hpa
