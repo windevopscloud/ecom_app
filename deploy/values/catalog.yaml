@@ -1,3 +1,6 @@
 # Products and categories shown in the storefront
 image:
   repository: ecom-catalog
+env:
+  MONGO_SECRET_NAME: ecom/dev/mongo/catalog
+  MONGO_DB: ecom_catalog
