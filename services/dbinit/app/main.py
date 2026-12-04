@@ -77,8 +77,11 @@ def cassandra() -> None:
     from cassandra.io.asyncioreactor import AsyncioConnection
 
     s = get_json_secret(os.environ["CASSANDRA_ADMIN_SECRET_NAME"])
+    # the driver also connects to the pod IP it learns from the cluster, which is not in the certificate: verify the CA, not the name
+    ctx = ssl.create_default_context(cadata=s["ca_pem"])
+    ctx.check_hostname = False
     cluster = Cluster(
-        [s["host"]], port=int(s["port"]), ssl_context=ssl.create_default_context(cadata=s["ca_pem"]),
+        [s["host"]], port=int(s["port"]), ssl_context=ctx,
         auth_provider=PlainTextAuthProvider(s["username"], s["password"]),
         connection_class=AsyncioConnection, connect_timeout=15,
     )
