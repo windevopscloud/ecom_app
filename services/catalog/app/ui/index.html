@@ -527,7 +527,7 @@ async function cartView() {
     h("p", { class: "muted small", style: "text-align:center;margin-bottom:0" }, "New here? ",
       h("button", { class: "link", onclick: () => { sessionStorage.setItem("return_to", "/cart"); go("/register"); } }, "Create account")));
   const checkout = h("button", { class: "act", style: "width:100%;margin-top:14px;border-radius:19px;height:38px;background:#ffd814;color:#111", onclick: () => act(async () => {
-    if (!token()) { signin.hidden = false; if (signin.scrollIntoView) signin.scrollIntoView({ block: "nearest" }); return; }
+    if (!token()) { couponBox.hidden = true; signin.hidden = false; if (signin.scrollIntoView) signin.scrollIntoView({ block: "nearest" }); return; }
     go("/checkout");  // choose the delivery address, then pay
   }) }, "Checkout");
   return h("div", {}, h("h2", {}, "Your cart"),
