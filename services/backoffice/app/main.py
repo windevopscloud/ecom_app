@@ -31,7 +31,7 @@ def _col():
 def _view(d: dict) -> dict:
     return {
         "id": str(d["_id"]), "kind": d["kind"], "status": d["status"], "customer_id": d.get("customer_id"), "order_id": d.get("order_id"),
-        "description": d["description"], "notes": d.get("notes", []), "created_at": d["created_at"].isoformat(),
+        "description": d["description"], "notes": d.get("notes", []), "created_at": (d["created_at"].replace(tzinfo=timezone.utc) if d["created_at"].tzinfo is None else d["created_at"]).isoformat(),  # Mongo returns UTC without a zone
     }
 
 

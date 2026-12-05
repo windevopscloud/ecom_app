@@ -6,6 +6,11 @@ env:
   OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo.observability.svc:4318
   # the browser UIs call the APIs from their own host: admin-ecom (staff API) and ecom (customer API). Comma separated
   CORS_ALLOW_ORIGIN: https://admin-ecom.windevopscloud.com,https://ecom.windevopscloud.com
+  # prices, shared by the catalog (quote), cart and order services: flat shipping, free shipping from this subtotal, tax on the discounted subtotal, coupons
+  SHIPPING_CENTS: "500"
+  FREE_SHIPPING_OVER_CENTS: "10000"
+  TAX_PERCENT: "8"
+  COUPONS: '[{"code":"WELCOME10","percent":10,"description":"10% off your order"},{"code":"SAVE20","amount_cents":2000,"min_cents":10000,"description":"$20 off orders of $100 or more"},{"code":"FREESHIP","free_shipping":true,"description":"Free shipping"}]'
 resources:
   requests: { cpu: 100m, memory: 128Mi }
   limits: { memory: 256Mi }

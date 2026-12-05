@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from ecom_common import create_app
 from ecom_common.auth import staff
-from ecom_common.datastores import shared_cassandra
+from ecom_common.datastores import shared_cassandra, utc_iso
 
 app = create_app("driver")
 
@@ -40,7 +40,7 @@ def latest(driver_id: str, _: dict = Depends(who)) -> dict:
     ).one()
     if not row:
         raise HTTPException(status_code=404, detail="no location yet")
-    return {"driver_id": driver_id, "recorded_at": row[0].isoformat(), "lat": row[1], "lon": row[2]}
+    return {"driver_id": driver_id, "recorded_at": utc_iso(row[0]), "lat": row[1], "lon": row[2]}
 
 
 @app.get("/api/driver/{driver_id}/track")
@@ -49,4 +49,4 @@ def track(driver_id: str, limit: int = 20, _: dict = Depends(who)) -> list[dict]
     rows = shared_cassandra(KEYSPACE).execute(
         "select recorded_at, lat, lon from driver_locations where driver_id = %s limit %s", (driver_id, limit)
     )
-    return [{"recorded_at": r[0].isoformat(), "lat": r[1], "lon": r[2]} for r in rows]
+    return [{"recorded_at": utc_iso(r[0]), "lat": r[1], "lon": r[2]} for r in rows]

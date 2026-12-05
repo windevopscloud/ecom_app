@@ -14,9 +14,9 @@ import httpx
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel
 
-from ecom_common import create_app
+from ecom_common import create_app, pricing
 from ecom_common.auth import customer, customer_or_staff, staff
-from ecom_common.datastores import postgres_connection, shared_cassandra, shared_redis
+from ecom_common.datastores import postgres_connection, shared_cassandra, shared_redis, utc_iso
 from ecom_common.events import publish, start_consumer
 
 log = logging.getLogger("order")
@@ -43,12 +43,17 @@ def _event(order_id: int, event_type: str, payload: dict) -> None:
 
 
 def _order(c, order_id: int) -> dict | None:
-    row = c.execute("select id, customer_id, status, total_cents, currency, created_at from orders where id = %s", (order_id,)).fetchone()
+    row = c.execute(
+        "select id, customer_id, status, total_cents, currency, created_at, subtotal_cents, discount_cents, shipping_cents, tax_cents, coupon_code "
+        "from orders where id = %s", (order_id,),
+    ).fetchone()
     if not row:
         return None
     items = c.execute("select product_id, quantity, price_cents from order_items where order_id = %s order by id", (order_id,)).fetchall()
     return {
         "id": row[0], "customer_id": row[1], "status": row[2], "total_cents": row[3], "currency": row[4], "created_at": row[5].isoformat(),
+        # the price split; orders from before it was stored have only the total
+        "subtotal_cents": row[6] or row[3], "discount_cents": row[7] or 0, "shipping_cents": row[8] or 0, "tax_cents": row[9] or 0, "coupon_code": row[10],
         "items": [{"product_id": i[0], "quantity": i[1], "price_cents": i[2]} for i in items],
     }
 
@@ -75,11 +80,17 @@ def place_order(c: dict = Depends(place_scope)) -> dict:
     for pid, v in raw.items():
         d = json.loads(v)
         items.append({"product_id": pid.decode() if isinstance(pid, bytes) else pid, "quantity": d["quantity"], "price_cents": d["price_cents"]})
-    total = sum(i["quantity"] * i["price_cents"] for i in items)
+    subtotal = sum(i["quantity"] * i["price_cents"] for i in items)
+    coupon = redis.get(f"cart:{c['sub']}:coupon")
+    # the same rules as the cart view; a coupon that no longer applies is dropped here instead of failing the order
+    price = pricing.summarize(subtotal, coupon.decode() if isinstance(coupon, bytes) else coupon)
+    total = price["total_cents"]
 
     with postgres_connection() as db:
         order_id = db.execute(
-            "insert into orders (customer_id, status, total_cents) values (%s, 'pending', %s) returning id", (c["sub"], total)
+            "insert into orders (customer_id, status, total_cents, subtotal_cents, discount_cents, shipping_cents, tax_cents, coupon_code) "
+            "values (%s, 'pending', %s, %s, %s, %s, %s, %s) returning id",
+            (c["sub"], total, price["subtotal_cents"], price["discount_cents"], price["shipping_cents"], price["tax_cents"], price["coupon"]),
         ).fetchone()[0]
         for i in items:
             db.execute(
@@ -101,8 +112,8 @@ def place_order(c: dict = Depends(place_scope)) -> dict:
     r.raise_for_status()
 
     _set_status(order_id, "created")
-    _event(order_id, "created", {"total_cents": total})
-    redis.delete(key)
+    _event(order_id, "created", {"total_cents": total, "subtotal_cents": price["subtotal_cents"], "discount_cents": price["discount_cents"], "coupon": price["coupon"]})
+    redis.delete(key, f"cart:{c['sub']}:coupon")
     publish("order.created", {"order_id": order_id, "customer_id": c["sub"], "total_cents": total, "currency": "usd", "items": items})
     with postgres_connection() as db:
         return _order(db, order_id)
@@ -131,7 +142,7 @@ def get_order(order_id: int, c: dict = Depends(any_scope)) -> dict:
 def order_events(order_id: int, c: dict = Depends(any_scope)) -> list[dict]:
     get_order(order_id, c)  # same access rule
     rows = shared_cassandra(KEYSPACE).execute("select event_type, payload, toTimestamp(event_time) from order_events where order_id = %s", (order_id,))
-    return [{"type": r[0], "payload": json.loads(r[1]) if r[1] else {}, "at": r[2].isoformat()} for r in rows]
+    return [{"type": r[0], "payload": json.loads(r[1]) if r[1] else {}, "at": utc_iso(r[2])} for r in rows]
 
 
 @app.post("/api/order/{order_id}/status")

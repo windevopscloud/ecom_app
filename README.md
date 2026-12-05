@@ -70,7 +70,26 @@ Each service sends traces to Tempo (`OTEL_EXPORTER_OTLP_ENDPOINT` in `deploy/val
 which Alloy ships to Loki. In Grafana (grafana-ecom): Explore, Tempo for traces, Loki for logs.
 
 ## Storefront
-`https://ecom.windevopscloud.com` is a static page served by the catalog service at `/shop` (the same pattern as the admin UI). Customers sign in with the Cognito customers pool (authorization code + PKCE, hosted login and self sign-up on `extauth-ecom`), browse the catalog, fill the cart, place the order and pay with Stripe.js (test card `4242 4242 4242 4242`). The card is typed into Stripe's own field, so card data never reaches our services. The page calls the customer API (`extsvc-ecom`) from the browser, so both API Gateway (`cors_origin`) and the services (`CORS_ALLOW_ORIGIN`) allow the origin. The deploy workflow reads the customers web client id from SSM for the catalog service.
+`https://ecom.windevopscloud.com` is a single page served by the catalog service at `/shop` (the same pattern as the admin UI).
+
+| Page | What it does |
+|---|---|
+| Home (`/`) | product list with category filter and search; each product has Add to cart, then - / + and a bin icon |
+| Product (`/product/<id>`) | description, price, cart controls and a strip of related products (same category first) |
+| Cart (`/cart`) | quantities, coupon code, price split (subtotal, discount, shipping, tax, total), Checkout |
+| Payment (`/pay/<order>`) | order summary and the Stripe card form (test card `4242 4242 4242 4242`) |
+| Order (`/order/<id>`) | order status, delivery steps and history; refreshes every 5 seconds |
+| Orders, Profile, Register | order list, name/e-mail/mobile from the ID token, sign-up form |
+
+The header (home, cart with item count, profile) is on every page. Anyone can browse and fill a cart: until sign-in the cart is kept in the browser and the prices come from `POST /shop/api/quote` (open, read-only, no tokens). Checkout asks to sign in or register and returns to the cart; the browser cart then moves into the customer's cart. Orders, carts and payments use the customer API (`extsvc-ecom`) with the Cognito token.
+
+**Prices.** `ecom_common/pricing.py` gives every service the same numbers: coupon discount, shipping (flat fee, free from a subtotal or with a free-shipping coupon) and tax. The settings are the environment variables `COUPONS`, `SHIPPING_CENTS`, `FREE_SHIPPING_OVER_CENTS` and `TAX_PERCENT` in `deploy/values/common.yaml`. The order stores the split (`orders.subtotal_cents`, `discount_cents`, `shipping_cents`, `tax_cents`, `coupon_code`, migration `002_order_breakdown.sql`).
+
+**Registration.** The form asks first name, last name, mobile (with country code), e-mail and password, calls the Cognito sign-up API, and Cognito e-mails a verification code (Cognito's own sender, limited to 50 e-mails a day; use SES later for more). Sign-in uses Cognito's hosted page.
+
+**Delivery scheduler.** The delivery service moves each open delivery to its next status (awaiting pickup, picked up, out for delivery, delivered) after `DELIVERY_STEP_SECONDS` (60); staff can still set any status in the admin page. The order becomes `delivered` with the last step.
+
+The card is typed into Stripe's own field, so card data never reaches our services. The deploy workflow reads the customers web client id from SSM for the catalog service.
 
 ## Order test
 `python scripts/order_test.py` runs the whole flow from a terminal (sign in through the browser on `http://localhost:8765/callback`, cart, order, Stripe test card, paid, delivery). It needs only Python 3.9+ and, to find the client id, the AWS CLI (or set `ECOM_CLIENT_ID`).

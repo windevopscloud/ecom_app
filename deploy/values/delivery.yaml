@@ -4,3 +4,5 @@ image:
 env:
   RABBITMQ_SECRET_NAME: ecom/dev/rabbitmq/delivery
   CASSANDRA_SECRET_NAME: ecom/dev/cassandra/delivery
+  # the scheduler moves a delivery on to its next status after this many seconds (0 = off, staff change it by hand)
+  DELIVERY_STEP_SECONDS: "60"

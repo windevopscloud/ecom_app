@@ -1,8 +1,10 @@
 """Products and categories (MongoDB, with a short Redis cache for the list), and the storefront web page.
 
   /api/catalog/...   product API (customer token with ext-api/catalog.read)
-  /shop              the storefront (static page). Customers sign in with Cognito (authorization code + PKCE), browse, fill the cart,
-                     place the order and pay with Stripe.js. The sign-in settings come from environment variables (see shop_config).
+  /shop              the storefront (static page). Anyone can browse; customers sign in with Cognito (authorization code + PKCE) to
+                     check out and pay with Stripe.js. The sign-in settings come from environment variables (see shop_config).
+  /shop/api/...      read-only product data and price quotes for the storefront, open to everyone (same host as the page, behind the
+                     WAF of the shop site). Orders, carts and payments still use the customer API, which needs a token.
 """
 import json
 import logging
@@ -11,8 +13,9 @@ from pathlib import Path
 
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
 
-from ecom_common import create_app
+from ecom_common import create_app, pricing
 from ecom_common.datastores import shared_redis
 
 from app.mongo import products, to_api
@@ -86,7 +89,7 @@ def _shop_headers() -> dict:
         # Stripe.js and its card field (an iframe from js.stripe.com) are the only outside sources
         "Content-Security-Policy": (
             f"default-src 'self'; script-src 'self' 'unsafe-inline' https://js.stripe.com; style-src 'self' 'unsafe-inline'; "
-            f"connect-src 'self' {api} {auth} https://api.stripe.com https://r.stripe.com; frame-src https://js.stripe.com https://hooks.stripe.com; "
+            f"connect-src 'self' {api} {auth} https://cognito-idp.{os.getenv('COGNITO_REGION', 'us-east-1')}.amazonaws.com https://api.stripe.com https://r.stripe.com; frame-src https://js.stripe.com https://hooks.stripe.com; "
             "img-src 'self' data: https://*.stripe.com; frame-ancestors 'none'"
         ),
         "Referrer-Policy": "no-referrer",
@@ -102,9 +105,46 @@ def shop_config() -> JSONResponse:
             "client_id": os.getenv("COGNITO_CLIENT_ID", ""),  # web client of the customers pool (set by the deploy workflow from SSM)
             "api_base": os.getenv("API_BASE", ""),  # https://extsvc-ecom.windevopscloud.com
             "scopes": os.getenv("COGNITO_SCOPES", "openid").split(),
+            "region": os.getenv("COGNITO_REGION", "us-east-1"),  # the page signs new customers up through the Cognito API of this region
         },
         headers=_shop_headers(),
     )
+
+
+@app.get("/shop/api/products", include_in_schema=False)
+def shop_products(category: str | None = None, q: str | None = None) -> list[dict]:
+    return list_products(category=category, q=q, limit=100)
+
+
+@app.get("/shop/api/products/{product_id}", include_in_schema=False)
+def shop_product(product_id: str) -> dict:
+    """The product and the products shown below it: the same category first, then the others."""
+    p = get_product(product_id)
+    others = [to_api(d) for d in products().find({"_id": {"$ne": product_id}}).sort("_id", 1)]
+    related = [o for o in others if o["category"] == p["category"]] + [o for o in others if o["category"] != p["category"]]
+    return {**p, "related": related[:8]}
+
+
+class QuoteItem(BaseModel):
+    product_id: str = Field(min_length=1, max_length=64)
+    quantity: int = Field(ge=1, le=99)
+
+
+class Quote(BaseModel):
+    items: list[QuoteItem] = Field(max_length=50)
+    coupon: str | None = Field(default=None, max_length=40)
+
+
+@app.post("/shop/api/quote", include_in_schema=False)
+def shop_quote(body: Quote) -> dict:
+    """Lines and price breakdown for a basket that may still sit in the browser (not signed in yet). Prices come from the catalog."""
+    docs = {d["_id"]: d for d in products().find({"_id": {"$in": [i.product_id for i in body.items]}})}
+    lines = []
+    for i in body.items:
+        d = docs.get(i.product_id)
+        if d:
+            lines.append({**to_api(d), "product_id": i.product_id, "quantity": i.quantity, "line_cents": d["price_cents"] * i.quantity})
+    return {"items": lines, "summary": pricing.summarize(sum(x["line_cents"] for x in lines), body.coupon)}
 
 
 @app.get("/shop", include_in_schema=False)

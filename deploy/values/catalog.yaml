@@ -8,4 +8,6 @@ env:
   # storefront sign-in: Cognito customers pool domain and the customer API. The client id comes from SSM (deploy workflow)
   COGNITO_DOMAIN: extauth-ecom.windevopscloud.com
   API_BASE: https://extsvc-ecom.windevopscloud.com
-  COGNITO_SCOPES: openid ext-api/catalog.read ext-api/cart.write ext-api/order.write ext-api/payment.write ext-api/delivery.read
+  COGNITO_REGION: us-east-1
+  # email, profile and phone let the page read the customer's name, e-mail and mobile number for the profile page
+  COGNITO_SCOPES: openid email profile phone ext-api/catalog.read ext-api/cart.write ext-api/order.write ext-api/payment.write ext-api/delivery.read

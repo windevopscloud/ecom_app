@@ -6,6 +6,7 @@ import os
 import ssl
 import tempfile
 import threading
+from datetime import datetime, timezone
 
 from ecom_common.secrets import get_json_secret
 
@@ -175,3 +176,9 @@ def run_checks() -> tuple[dict, bool]:
             results[name] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
             all_ok = False
     return results, all_ok
+
+
+def utc_iso(value: datetime) -> str:
+    """ISO text of a time read from Cassandra. The driver returns UTC times without a time zone, so the browser would read
+    them as local time; this adds the UTC marker."""
+    return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value).isoformat()

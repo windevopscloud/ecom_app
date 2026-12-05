@@ -14,7 +14,7 @@ log = logging.getLogger("inventory")
 app = create_app("inventory")
 
 who = staff("int-api/inventory.write")
-SEED_PRODUCT_IDS = [f"sku-{n}" for n in range(1001, 1007)]  # the catalog sample products
+SEED_PRODUCT_IDS = [f"sku-{n}" for n in range(1001, 1013)]  # the catalog sample products
 SEED_QUANTITY = int(os.getenv("SEED_STOCK_QUANTITY", "100"))
 
 

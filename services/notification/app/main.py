@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from ecom_common import create_app
 from ecom_common.auth import staff
-from ecom_common.datastores import shared_cassandra, shared_mongo
+from ecom_common.datastores import shared_cassandra, shared_mongo, utc_iso
 from ecom_common.events import start_consumer
 
 log = logging.getLogger("notification")
@@ -70,7 +70,7 @@ def history(customer_id: str, limit: int = 20, _: dict = Depends(who)) -> list[d
     rows = shared_cassandra(KEYSPACE).execute(
         "select channel, subject, status, toTimestamp(sent_at) from notification_log where customer_id = %s limit %s", (customer_id, limit)
     )
-    return [{"channel": r[0], "subject": r[1], "status": r[2], "at": r[3].isoformat()} for r in rows]
+    return [{"channel": r[0], "subject": r[1], "status": r[2], "at": utc_iso(r[3])} for r in rows]
 
 
 @app.post("/api/notification/send", status_code=201)
