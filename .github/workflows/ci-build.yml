@@ -31,13 +31,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Pick services
         id: pick
         env:
           EVENT: ${{ github.event_name }}
           INPUT_SERVICE: ${{ github.event.inputs.service }}
+          BEFORE: ${{ github.event.before }}
         run: |
           if [ "$EVENT" = "workflow_dispatch" ]; then
             if [ "$INPUT_SERVICE" = "all" ]; then
@@ -46,7 +47,9 @@ jobs:
               LIST=$(jq -nc --arg s "$INPUT_SERVICE" --argjson all "$ALL_SERVICES" '[$all[] | select(. == $s)]')
             fi
           else
-            CHANGED=$(git diff --name-only HEAD~1 HEAD)
+            # everything the push brought in (a push can hold several commits); first push or unknown commit: the last commit only
+            if [ -z "$BEFORE" ] || echo "$BEFORE" | grep -qE '^0+$' || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then BASE="HEAD~1"; else BASE="$BEFORE"; fi
+            CHANGED=$(git diff --name-only "$BASE" HEAD)
             if echo "$CHANGED" | grep -qE '^(libs|docker)/'; then
               LIST="$ALL_SERVICES"
             else

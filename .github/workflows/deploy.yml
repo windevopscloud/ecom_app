@@ -70,6 +70,12 @@ jobs:
               if [ -z "$CLIENT_ID" ] || [ "$CLIENT_ID" = "None" ]; then echo "WARNING: staff web client id not found in SSM, the admin UI sign-in will not work"; fi
               EXTRA+=(--set-string "env.COGNITO_CLIENT_ID=${CLIENT_ID}")
             fi
+            if [ "$S" = "catalog" ]; then
+              # the storefront needs the web client id of the customers Cognito pool
+              CLIENT_ID=$(aws ssm get-parameter --name "/ecom-dev/cognito/customers/web-client-id" --region "$AWS_REGION" --query Parameter.Value --output text 2>/dev/null || true)
+              if [ -z "$CLIENT_ID" ] || [ "$CLIENT_ID" = "None" ]; then echo "WARNING: customers web client id not found in SSM, the storefront sign-in will not work"; fi
+              EXTRA+=(--set-string "env.COGNITO_CLIENT_ID=${CLIENT_ID}")
+            fi
             helm upgrade --install "$S" charts/service \
               --namespace "$NAMESPACE" \
               -f deploy/values/common.yaml \

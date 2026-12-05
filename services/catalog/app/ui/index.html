@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ecom shop</title>
+<style>
+  :root { --bg:#faf7f2; --card:#fff; --fg:#241f1a; --muted:#7a7066; --line:#e8e0d4; --accent:#b4531f; --accent-fg:#fff; --bad:#c62828; --ok:#2e7d32; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#17130f; --card:#211b16; --fg:#f1e9de; --muted:#a89c8e; --line:#3a3128; --accent:#e58a54; --accent-fg:#17130f; --bad:#ef7b7b; --ok:#7bd88f; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0 12px 0 0; }
+  nav button { background:none; border:0; padding:6px 10px; border-radius:6px; color:var(--muted); cursor:pointer; font:inherit; }
+  nav button.on { background:var(--bg); color:var(--fg); font-weight:600; }
+  main { max-width:960px; margin:20px auto; padding:0 16px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; overflow-x:auto; }
+  .grid .card { margin:0; display:flex; flex-direction:column; gap:6px; }
+  .price { font-weight:600; }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  input, select, button.act { font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); }
+  button.act { background:var(--accent); color:var(--accent-fg); border:0; cursor:pointer; }
+  button.act[disabled] { opacity:.5; cursor:default; }
+  button.link { background:none; border:0; color:var(--accent); cursor:pointer; font:inherit; padding:0; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
+  .msg { padding:8px 12px; border-radius:6px; margin-bottom:12px; }
+  .msg.err { background:color-mix(in srgb, var(--bad) 15%, transparent); color:var(--bad); }
+  .msg.ok { background:color-mix(in srgb, var(--ok) 15%, transparent); color:var(--ok); }
+  .muted { color:var(--muted); }
+  #who { margin-left:auto; }
+  #card-element { padding:10px; border:1px solid var(--line); border-radius:6px; background:var(--bg); max-width:420px; }
+  .tag { display:inline-block; padding:1px 8px; border-radius:10px; background:var(--bg); border:1px solid var(--line); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ecom shop</h1>
+  <nav id="nav"></nav>
+  <span id="who" class="muted"></span>
+</header>
+<main id="main"></main>
+
+<script>
+"use strict";
+// Customers sign in with Cognito (authorization code + PKCE, no secret in the browser). The access token goes to the customer API (extsvc-ecom).
+// Payment: the card is typed into Stripe's own card field, so card numbers never reach our servers (test mode: card 4242 4242 4242 4242).
+const VIEWS = ["Shop", "Cart", "Orders"];
+let cfg = null;
+let view = "Shop";
+let stripeJs = null;
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "onclick" || k === "onchange") el[k] = v;
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) el.append(k instanceof Node ? k : document.createTextNode(k == null ? "" : String(k)));
+  return el;
+}
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const money = (c) => (c / 100).toFixed(2);
+function say(text, kind) {
+  const old = document.querySelector(".msg"); if (old) old.remove();
+  $("main").prepend(h("div", { class: "msg " + (kind || "ok") }, text));
+}
+
+// ---- sign in ----
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function login() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  sessionStorage.setItem("pkce", JSON.stringify({ verifier, state }));
+  const q = new URLSearchParams({
+    response_type: "code", client_id: cfg.client_id, redirect_uri: location.origin + "/callback",
+    scope: cfg.scopes.join(" "), code_challenge: challenge, code_challenge_method: "S256", state,
+  });
+  location.assign(`https://${cfg.cognito_domain}/oauth2/authorize?${q}`);
+}
+async function finishLogin(code, state) {
+  const saved = JSON.parse(sessionStorage.getItem("pkce") || "{}");
+  if (!saved.verifier || saved.state !== state) throw new Error("sign-in state does not match, start again");
+  const r = await fetch(`https://${cfg.cognito_domain}/oauth2/token`, {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "authorization_code", client_id: cfg.client_id, code, redirect_uri: location.origin + "/callback", code_verifier: saved.verifier }),
+  });
+  if (!r.ok) throw new Error("token request failed: " + r.status);
+  const t = await r.json();
+  sessionStorage.setItem("token", t.access_token);
+  sessionStorage.setItem("token_exp", String(Date.now() + (t.expires_in || 3600) * 1000));
+  sessionStorage.removeItem("pkce");
+}
+function token() {
+  const exp = Number(sessionStorage.getItem("token_exp") || 0);
+  return exp > Date.now() ? sessionStorage.getItem("token") : null;
+}
+function logout() {
+  sessionStorage.clear();
+  location.assign(`https://${cfg.cognito_domain}/logout?` + new URLSearchParams({ client_id: cfg.client_id, logout_uri: location.origin + "/" }));
+}
+
+// ---- API ----
+// returns {status, data}; a 401 sends the customer to sign in again
+async function call(method, path, body) {
+  const t = token();
+  if (!t) { await login(); return { status: 401, data: {} }; }
+  const r = await fetch(cfg.api_base + path, {
+    method, headers: { Authorization: "Bearer " + t, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status === 401) { sessionStorage.removeItem("token"); await login(); return { status: 401, data: {} }; }
+  const data = await r.json().catch(() => ({}));
+  return { status: r.status, data };
+}
+async function api(method, path, body) {
+  const { status, data } = await call(method, path, body);
+  if (status === 401) return null;
+  if (status >= 400) throw new Error(data.detail || data.message || ("HTTP " + status));
+  return data;
+}
+
+// ---- views ----
+async function shopView() {
+  const items = await api("GET", "/api/catalog/products"); if (!items) return;
+  const grid = h("div", { class: "grid" });
+  for (const p of items) {
+    const qty = h("input", { type: "number", min: "1", max: "99", value: "1", style: "width:64px" });
+    grid.append(h("div", { class: "card" },
+      h("strong", {}, p.name), h("span", { class: "muted" }, p.category || ""), h("span", {}, p.description),
+      h("span", { class: "price" }, money(p.price_cents) + " " + p.currency.toUpperCase()),
+      h("div", { class: "row" }, qty, h("button", { class: "act", onclick: async () => {
+        try { await api("PUT", "/api/cart/items", { product_id: p.id, quantity: Number(qty.value) }); say(p.name + " is in your cart (" + qty.value + ")"); } catch (e) { say(e.message, "err"); }
+      } }, "Add to cart"))));
+  }
+  return grid;
+}
+
+async function cartView() {
+  const cart = await api("GET", "/api/cart"); if (!cart) return;
+  if (!cart.items.length) return h("div", { class: "card muted" }, "Your cart is empty.");
+  const body = h("tbody");
+  for (const i of cart.items) {
+    body.append(h("tr", {}, h("td", {}, i.name), h("td", {}, i.quantity), h("td", {}, money(i.price_cents)), h("td", {}, money(i.line_cents)),
+      h("td", {}, h("button", { class: "link", onclick: async () => { try { await api("DELETE", "/api/cart/items/" + encodeURIComponent(i.product_id)); show(); } catch (e) { say(e.message, "err"); } } }, "Remove"))));
+  }
+  const checkout = h("button", { class: "act", onclick: async (ev) => {
+    ev.target.disabled = true;
+    try {
+      const o = await api("POST", "/api/order");
+      if (!o) return;
+      view = "Orders"; await show(); await payPanel(o.id);
+    } catch (e) { say(e.message, "err"); ev.target.disabled = false; }
+  } }, "Place order and pay");
+  return h("div", { class: "card" },
+    h("table", {}, h("thead", {}, h("tr", {}, ["Product", "Qty", "Price", "Line", ""].map((t) => h("th", {}, t)))), body),
+    h("p", {}, h("strong", {}, "Total " + money(cart.total_cents) + " " + cart.currency.toUpperCase())), checkout);
+}
+
+async function ordersView() {
+  const rows = await api("GET", "/api/order"); if (!rows) return;
+  if (!rows.length) return h("div", { class: "card muted" }, "No orders yet.");
+  const wrap = h("div", {});
+  for (const o of rows) {
+    const act = h("span", {});
+    if (o.status === "created") act.append(h("button", { class: "act", onclick: () => payPanel(o.id) }, "Pay"), " ");
+    act.append(h("button", { class: "link", onclick: () => trackPanel(o.id) }, "Delivery"));
+    wrap.append(h("div", { class: "card" },
+      h("div", { class: "row" }, h("strong", {}, "Order #" + o.id), h("span", { class: "tag" }, o.status), h("span", { class: "muted" }, new Date(o.created_at).toLocaleString()),
+        h("span", { class: "price" }, money(o.total_cents) + " " + o.currency.toUpperCase()), act),
+      h("div", { class: "muted" }, o.items.map((i) => `${i.quantity} x ${i.product_id}`).join(", "))));
+  }
+  wrap.append(h("div", { id: "panel" }));
+  return wrap;
+}
+
+function panel() {
+  let p = $("panel");
+  if (!p) { p = h("div", { id: "panel" }); $("main").append(p); }
+  p.replaceChildren();
+  return p;
+}
+
+async function trackPanel(orderId) {
+  const p = panel();
+  try {
+    const d = await api("GET", "/api/delivery/" + orderId);
+    p.append(h("div", { class: "card" }, h("strong", {}, "Delivery of order #" + orderId), h("ul", {}, d.events.map((e) => h("li", {}, `${new Date(e.at).toLocaleString()}  ${e.status}${e.location ? " (" + e.location + ")" : ""}`)))));
+  } catch (e) { p.append(h("div", { class: "card muted" }, "No delivery yet for order #" + orderId + " (it starts when the order is paid).")); }
+}
+
+function loadStripe(key) {
+  return new Promise((resolve, reject) => {
+    if (window.Stripe) return resolve(window.Stripe(key));
+    const s = document.createElement("script");
+    s.src = "https://js.stripe.com/v3/";
+    s.onload = () => resolve(window.Stripe(key));
+    s.onerror = () => reject(new Error("Stripe.js did not load"));
+    document.head.append(s);
+  });
+}
+
+async function payPanel(orderId) {
+  const p = panel();
+  p.append(h("div", { class: "card muted" }, "Preparing the payment for order #" + orderId + " ..."));
+  let intent = null;
+  // the payment record is created from the order.created event, so the first try can be a moment early
+  for (let i = 0; i < 10; i++) {
+    const r = await call("POST", `/api/payment/${orderId}/intent`);
+    if (r.status === 401) return;
+    if (r.status === 200) { intent = r.data; break; }
+    if (r.status !== 404) { p.replaceChildren(h("div", { class: "msg err" }, r.data.detail || ("HTTP " + r.status))); return; }
+    await sleep(2000);
+  }
+  if (!intent) { p.replaceChildren(h("div", { class: "msg err" }, "The payment is not ready yet. Try Pay again in a moment.")); return; }
+  try { stripeJs = await loadStripe(intent.publishable_key); } catch (e) { p.replaceChildren(h("div", { class: "msg err" }, e.message)); return; }
+  const card = stripeJs.elements().create("card", { hidePostalCode: true });
+  const result = h("div", {});
+  const pay = h("button", { class: "act" }, "Pay now");
+  p.replaceChildren(h("div", { class: "card" }, h("strong", {}, "Pay order #" + orderId),
+    h("p", { class: "muted" }, "Test mode: use card 4242 4242 4242 4242, any future date, any CVC."),
+    h("div", { id: "card-element" }), h("div", { class: "row", style: "margin-top:10px" }, pay), result));
+  card.mount("#card-element");
+  pay.onclick = async () => {
+    pay.disabled = true; result.replaceChildren(h("span", { class: "muted" }, "Paying ..."));
+    const r = await stripeJs.confirmCardPayment(intent.client_secret, { payment_method: { card } });
+    if (r.error) { result.replaceChildren(h("div", { class: "msg err" }, r.error.message)); pay.disabled = false; return; }
+    result.replaceChildren(h("span", { class: "muted" }, "Payment accepted, waiting for the order to be marked paid ..."));
+    for (let i = 0; i < 30; i++) {
+      const o = await api("GET", "/api/order/" + orderId);
+      if (o && o.status === "paid") { say("Order #" + orderId + " is paid. Thank you!"); view = "Orders"; show(); return; }
+      await sleep(2000);
+    }
+    result.replaceChildren(h("div", { class: "msg ok" }, "Payment accepted. The order will show as paid in a moment; refresh Orders."));
+  };
+}
+
+const RENDER = { Shop: shopView, Cart: cartView, Orders: ordersView };
+
+async function show() {
+  $("nav").replaceChildren(...VIEWS.map((v) => h("button", { class: v === view ? "on" : "", onclick: () => { view = v; show(); } }, v)));
+  try {
+    const el = await RENDER[view]();
+    if (el) $("main").replaceChildren(el);
+  } catch (e) { $("main").replaceChildren(h("div", { class: "msg err" }, e.message)); }
+}
+
+async function start() {
+  try {
+    cfg = await (await fetch("/config.json")).json();
+  } catch (e) { $("main").textContent = "Cannot read /config.json"; return; }
+  if (!cfg.client_id || !cfg.cognito_domain) { $("main").replaceChildren(h("div", { class: "msg err" }, "Sign-in settings are missing (COGNITO_CLIENT_ID, COGNITO_DOMAIN). Redeploy the catalog service.")); return; }
+  const p = new URLSearchParams(location.search);
+  if (location.pathname === "/callback" && p.get("code")) {
+    try { await finishLogin(p.get("code"), p.get("state")); } catch (e) { $("main").replaceChildren(h("div", { class: "msg err" }, e.message, " ", h("a", { href: "/" }, "Try again"))); return; }
+    history.replaceState(null, "", "/");
+  }
+  if (!token()) {
+    $("main").replaceChildren(h("div", { class: "card" }, h("p", {}, "Sign in or create an account to shop."), h("button", { class: "act", onclick: login }, "Sign in")));
+    return;
+  }
+  $("who").replaceChildren(h("button", { class: "act", onclick: logout }, "Sign out"));
+  show();
+}
+start();
+</script>
+</body>
+</html>

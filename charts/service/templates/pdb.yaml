@@ -1,0 +1,15 @@
+{{- /* Keeps one pod up while nodes are drained (Karpenter consolidation, upgrades). Only with 2 or more pods: with a single pod it would block every drain. */ -}}
+{{- $min := int (ternary .Values.autoscaling.minReplicas .Values.replicaCount .Values.autoscaling.enabled) }}
+{{- if and .Values.pdb.enabled (gt $min 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "service.name" . }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "service.selector" . | nindent 6 }}
+{{- end }}

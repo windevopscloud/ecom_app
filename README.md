@@ -69,5 +69,14 @@ Staff users come from the staff user pool (`staff1`, password in Secrets Manager
 Each service sends traces to Tempo (`OTEL_EXPORTER_OTLP_ENDPOINT` in `deploy/values/common.yaml`) and writes JSON logs with `trace_id`,
 which Alloy ships to Loki. In Grafana (grafana-ecom): Explore, Tempo for traces, Loki for logs.
 
+## Storefront
+`https://ecom.windevopscloud.com` is a static page served by the catalog service at `/shop` (the same pattern as the admin UI). Customers sign in with the Cognito customers pool (authorization code + PKCE, hosted login and self sign-up on `extauth-ecom`), browse the catalog, fill the cart, place the order and pay with Stripe.js (test card `4242 4242 4242 4242`). The card is typed into Stripe's own field, so card data never reaches our services. The page calls the customer API (`extsvc-ecom`) from the browser, so both API Gateway (`cors_origin`) and the services (`CORS_ALLOW_ORIGIN`) allow the origin. The deploy workflow reads the customers web client id from SSM for the catalog service.
+
+## Order test
+`python scripts/order_test.py` runs the whole flow from a terminal (sign in through the browser on `http://localhost:8765/callback`, cart, order, Stripe test card, paid, delivery). It needs only Python 3.9+ and, to find the client id, the AWS CLI (or set `ECOM_CLIENT_ID`).
+
+## Stripe webhook
+`POST /webhooks/stripe` checks the signature, ignores events that carry no `order_id` (for example `stripe trigger` test events) and records an event in `stripe_events` only after it was processed, so a failed event is sent again by Stripe.
+
 ## Not built yet
-Storefront web UI (ecom), real email/SMS sending, Kafka in the services, network policies, TLS between the Istio ingress gateway and the pods.
+Real email/SMS sending, Kafka in the services, network policies, TLS between the Istio ingress gateway and the pods.

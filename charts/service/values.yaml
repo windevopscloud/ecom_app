@@ -22,6 +22,9 @@ autoscaling:
   maxReplicas: 3
   targetCPUUtilizationPercentage: 70
 
+pdb:
+  enabled: true       # only rendered when the service runs 2 or more pods
+
 probes:
   livenessPath: /healthz
   readinessPath: /readyz

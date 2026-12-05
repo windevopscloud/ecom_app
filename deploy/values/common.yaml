@@ -4,8 +4,8 @@ env:
   LOG_LEVEL: INFO
   # traces go to Tempo (OTLP over HTTP); remove the line to switch tracing off
   OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo.observability.svc:4318
-  # the admin UI (admin-ecom) calls the staff API from the browser
-  CORS_ALLOW_ORIGIN: https://admin-ecom.windevopscloud.com
+  # the browser UIs call the APIs from their own host: admin-ecom (staff API) and ecom (customer API). Comma separated
+  CORS_ALLOW_ORIGIN: https://admin-ecom.windevopscloud.com,https://ecom.windevopscloud.com
 resources:
   requests: { cpu: 100m, memory: 128Mi }
   limits: { memory: 256Mi }

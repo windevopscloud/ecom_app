@@ -108,17 +108,20 @@ async def stripe_webhook(request: Request) -> dict:
         log.warning("stripe webhook rejected: signature check failed")
         raise HTTPException(status_code=400, detail="invalid signature")
 
+    # Already handled? Stripe sends an event again when it did not get a 2xx, so a repeat is answered 200 without doing the work twice.
     with postgres_connection() as db:
-        first = db.execute(
-            "insert into stripe_events (event_id, type) values (%s, %s) on conflict (event_id) do nothing", (event["id"], event["type"])
-        ).rowcount
-        db.commit()
-    if not first:
-        return {"received": True, "duplicate": True}  # Stripe sends an event again when it did not get a 2xx
+        seen = db.execute("select 1 from stripe_events where event_id = %s", (event["id"],)).fetchone()
+    if seen:
+        return {"received": True, "duplicate": True}
 
     obj = event["data"]["object"]
     if event["type"] in ("payment_intent.succeeded", "payment_intent.payment_failed"):
-        order_id = int(obj["metadata"]["order_id"])
+        order_id = (obj.get("metadata") or {}).get("order_id")
+        if not str(order_id or "").isdigit():
+            # not one of our orders (for example `stripe trigger` test events): nothing to do, and no retry is needed
+            log.info("stripe event %s (%s) ignored: no order_id in the metadata", event["id"], event["type"])
+            return {"received": True, "ignored": True}
+        order_id = int(order_id)
         ok = event["type"] == "payment_intent.succeeded"
         with postgres_connection() as db:
             db.execute(
@@ -130,6 +133,11 @@ async def stripe_webhook(request: Request) -> dict:
         publish("payment.succeeded" if ok else "payment.failed", {
             "order_id": order_id, "customer_id": p["customer_id"] if p else None, "amount_cents": obj.get("amount"),
         })
+
+    # The event is recorded only after it was processed: when the work above fails, the 500 makes Stripe send the event again
+    with postgres_connection() as db:
+        db.execute("insert into stripe_events (event_id, type) values (%s, %s) on conflict (event_id) do nothing", (event["id"], event["type"]))
+        db.commit()
     return {"received": True}
 
 
