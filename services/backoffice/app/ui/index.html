@@ -3,34 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ecom admin</title>
+<title>Ecom Backoffice Console</title>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --fg:#1b2430; --muted:#667085; --line:#e2e6ec; --accent:#1f6feb; --bad:#c62828; --ok:#2e7d32; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#12161c; --card:#1b212a; --fg:#e8ecf2; --muted:#9aa5b5; --line:#2c3541; --accent:#6aa5ff; --bad:#ef7b7b; --ok:#7bd88f; } }
+  :root { --bg:#faf7f2; --card:#fff; --fg:#241f1a; --muted:#7a7066; --line:#e8e0d4; --accent:#b4531f; --accent-fg:#fff; --bad:#c62828; --ok:#2e7d32; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#17130f; --card:#211b16; --fg:#f1e9de; --muted:#a89c8e; --line:#3a3128; --accent:#e58a54; --accent-fg:#17130f; --bad:#ef7b7b; --ok:#7bd88f; } }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.45 system-ui, sans-serif; }
   header { display:flex; align-items:center; gap:16px; padding:10px 20px; background:var(--card); border-bottom:1px solid var(--line); flex-wrap:wrap; }
   header h1 { font-size:16px; margin:0 12px 0 0; }
   nav button { background:none; border:0; padding:6px 10px; border-radius:6px; color:var(--muted); cursor:pointer; font:inherit; }
-  nav button.on { background:var(--bg); color:var(--fg); font-weight:600; }
+  nav button.on { background:var(--bg); color:var(--accent); font-weight:600; }
   main { max-width:1000px; margin:20px auto; padding:0 16px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; margin-bottom:16px; overflow-x:auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:16px; overflow-x:auto; }
   table { border-collapse:collapse; width:100%; }
   th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
   th { color:var(--muted); font-weight:500; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
   input, select, textarea, button.act { font:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); }
-  button.act { background:var(--accent); color:#fff; border:0; cursor:pointer; }
+  button.act { background:var(--accent); color:var(--accent-fg); border:0; cursor:pointer; }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
   .msg { padding:8px 12px; border-radius:6px; margin-bottom:12px; }
   .msg.err { background:color-mix(in srgb, var(--bad) 15%, transparent); color:var(--bad); }
   .msg.ok { background:color-mix(in srgb, var(--ok) 15%, transparent); color:var(--ok); }
   .muted { color:var(--muted); }
   #who { margin-left:auto; }
+  body.login header { display:none; }
+  body.login main { min-height:100vh; display:flex; align-items:center; justify-content:center; margin:0; max-width:none; }
+  .signin { width:320px; max-width:100%; text-align:center; padding:32px 28px 28px; margin:0; }
+  .signin .mark { width:48px; height:48px; border-radius:12px; background:var(--accent); color:var(--accent-fg); display:inline-flex; align-items:center; justify-content:center; }
+  .signin .mark svg { width:26px; height:26px; }
+  .signin h2 { font-size:20px; margin:14px 0 2px; }
+  .signin p { margin:0 0 22px; }
+  .signin button.act { width:100%; height:40px; font-size:15px; font-weight:500; border-radius:8px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>ecom admin</h1>
+  <h1>Ecom Backoffice Console</h1>
   <nav id="nav"></nav>
   <span id="who" class="muted"></span>
 </header>
@@ -324,9 +332,13 @@ async function start() {
     history.replaceState(null, "", "/");
   }
   if (!token()) {
-    $("main").replaceChildren(h("div", { class: "card" }, h("p", {}, "Staff sign-in required."), h("button", { class: "act", onclick: login }, "Sign in")));
+    document.body.classList.add("login");
+    const mark = h("span", { class: "mark" });
+    mark.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0V9z"/><path d="M5 14v6h14v-6"/></svg>';
+    $("main").replaceChildren(h("div", { class: "card signin" }, mark, h("h2", {}, "Ecom Backoffice Console"), h("p", { class: "muted" }, "Staff access only"), h("button", { class: "act", onclick: login }, "Sign in")));
     return;
   }
+  document.body.classList.remove("login");
   $("who").replaceChildren(h("button", { class: "act", onclick: logout }, "Sign out"));
   show();
 }
