@@ -607,7 +607,7 @@ async function orderView(orderId) {
               ? h("div", {}, delivery.status === "failed" ? h("div", { class: "msg err" }, "Delivery failed") : null,
                   delivery.status === "cancelled" ? h("div", { class: "msg err" }, "Delivery cancelled") : null,
                   delivery.status === "cancelled" ? null : h("ul", { class: "steps" }, FLOW.map((x, i) => h("li", { class: (i <= last ? "done" : "") + (i === last ? " now" : "") }, nice(x)))),
-                  h("ul", { class: "timeline muted small" }, delivery.events.map((e) => h("li", {}, new Date(e.at).toLocaleString() + "  " + nice(e.status) + (e.location ? " (" + e.location + ")" : "")))))
+                  h("ul", { class: "timeline muted small" }, [...delivery.events].sort((x, y) => new Date(x.at) - new Date(y.at)).map((e) => h("li", {}, new Date(e.at).toLocaleString() + "  " + nice(e.status) + (e.location ? " (" + e.location + ")" : "")))))
               : h("p", { class: "muted" }, o.status === "created" ? "Delivery starts after payment." : "Delivery will be set up in a moment ...")),
           h("div", { class: "card" }, h("h3", {}, "Order history"),
             events.length ? h("ul", { class: "timeline" }, [...events].reverse().map((e) => h("li", {}, (EVENT_TEXT[e.type] || nice(e.type)) + "  ", h("span", { class: "muted small" }, new Date(e.at).toLocaleString())))) : h("p", { class: "muted" }, "No history yet."))),

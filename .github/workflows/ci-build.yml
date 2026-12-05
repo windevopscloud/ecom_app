@@ -2,7 +2,7 @@ name: ci-build
 
 # Builds the service images and pushes them to ECR as ecom-<service>:<short commit sha>.
 # Push to main builds only the services that changed (all of them when libs/ or docker/ changed).
-# Run it by hand with a service name, or "all".
+# Run it by hand with a service name, several names separated by commas, or "all".
 on:
   push:
     branches: [main]
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       service:
-        description: "Service name (catalog, cart, order, payment, inventory, delivery, driver, notification, backoffice, dbinit) or all"
+        description: "Service name (catalog, cart, order, payment, inventory, delivery, driver, notification, backoffice, dbinit), several separated by commas, or all"
         required: true
         default: "all"
 
@@ -44,7 +44,10 @@ jobs:
             if [ "$INPUT_SERVICE" = "all" ]; then
               LIST="$ALL_SERVICES"
             else
-              LIST=$(jq -nc --arg s "$INPUT_SERVICE" --argjson all "$ALL_SERVICES" '[$all[] | select(. == $s)]')
+              # one name, or several separated by commas (order,catalog,payment)
+              NAMES=$(echo "$INPUT_SERVICE" | tr ',' ' ' | xargs -n1 | sort -u)
+              LIST=$(echo "$NAMES" | jq -R . | jq -sc --argjson all "$ALL_SERVICES" '[.[] as $s | $all[] | select(. == $s)]')
+              if [ "$(echo "$LIST" | jq 'length')" != "$(echo "$NAMES" | grep -c .)" ]; then echo "Unknown service in '$INPUT_SERVICE'"; exit 1; fi
             fi
           else
             # everything the push brought in (a push can hold several commits); first push or unknown commit: the last commit only

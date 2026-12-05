@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       service:
-        description: "Service name (catalog, cart, order, payment, inventory, delivery, driver, notification, backoffice) or all"
+        description: "Service name (catalog, cart, order, payment, inventory, delivery, driver, notification, backoffice), several separated by commas, or all"
         required: true
         default: "all"
       tag:
@@ -33,8 +33,10 @@ jobs:
           SERVICE: ${{ github.event.inputs.service }}
           TAG: ${{ github.event.inputs.tag }}
         run: |
-          if [ "$SERVICE" != "all" ] && ! echo " $ALL_SERVICES " | grep -q " $SERVICE "; then
-            echo "Unknown service '$SERVICE'"; exit 1
+          if [ "$SERVICE" != "all" ]; then
+            for S in $(echo "$SERVICE" | tr ',' ' '); do
+              echo " $ALL_SERVICES " | grep -q " $S " || { echo "Unknown service '$S'"; exit 1; }
+            done
           fi
           echo "$TAG" | grep -Eq '^[A-Za-z0-9_.-]+$' || { echo "Bad tag '$TAG'"; exit 1; }
 
@@ -50,7 +52,7 @@ jobs:
         run: |
           ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
           REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
-          if [ "$SERVICE" = "all" ]; then LIST="$ALL_SERVICES"; else LIST="$SERVICE"; fi
+          if [ "$SERVICE" = "all" ]; then LIST="$ALL_SERVICES"; else LIST=$(echo "$SERVICE" | tr ',' ' '); fi
           for S in $LIST; do
             if [ "$TAG" = "latest" ]; then
               # newest pushed image that has a tag
