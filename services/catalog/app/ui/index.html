@@ -23,6 +23,11 @@
   .iconbtn.on { color:var(--accent); }
   .iconbtn svg { width:22px; height:22px; }
   .iconbtn .lbl { font-size:13px; white-space:nowrap; }
+  .pmenu { position:relative; }
+  .pmenu .dd { position:absolute; right:0; top:100%; margin-top:6px; min-width:160px; padding:6px; background:var(--card); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.25); z-index:20; }
+  .pmenu .dd a, .pmenu .dd button { display:flex; align-items:center; gap:8px; width:100%; padding:8px 10px; border:0; background:none; border-radius:6px; color:var(--fg); font:inherit; cursor:pointer; text-align:left; }
+  .pmenu .dd a:hover, .pmenu .dd button:hover { background:var(--bg); text-decoration:none; }
+  .pmenu .dd .out { color:#e5484d; border-top:1px solid var(--line); border-radius:0 0 6px 6px; margin-top:4px; }
   .badge { position:absolute; top:0; right:0; min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:var(--accent); color:var(--accent-fg); font-size:11px; font-weight:700; line-height:18px; text-align:center; }
   main { max-width:1080px; margin:24px auto 60px; padding:0 20px; }
   h2 { margin:0 0 14px; font-size:22px; }
@@ -422,6 +427,19 @@ function authPrompt(returnTo, text) {
 }
 
 // ---------- header ----------
+let closeMenu = () => {};
+if (document.addEventListener) document.addEventListener("click", () => closeMenu());
+function profileMenu(path, who) {
+  const dd = h("div", { class: "dd", hidden: true },
+    link("/profile", {}, icon("user"), "My profile"),
+    h("button", { class: "out", onclick: logout }, icon("logout"), "Sign out"));
+  const btn = h("button", { class: "iconbtn" + (path === "/profile" ? " on" : ""), title: "Profile", "aria-haspopup": "true" }, icon("user"), h("span", { class: "lbl" }, who));
+  btn.onclick = (ev) => { ev.stopPropagation(); dd.hidden = !dd.hidden; };
+  dd.onclick = () => { dd.hidden = true; };
+  closeMenu = () => { dd.hidden = true; };
+  return h("div", { class: "pmenu" }, btn, dd);
+}
+
 function renderHeader() {
   const path = location.pathname;
   const badge = h("span", { class: "badge", hidden: true });
@@ -437,7 +455,7 @@ function renderHeader() {
     h("div", { class: "gap" },
       link("/", { class: "iconbtn" + (path === "/" ? " on" : ""), title: "Home" }, icon("home"), h("span", { class: "lbl" }, "Home")),
       link("/cart", { class: "iconbtn" + (path === "/cart" ? " on" : ""), title: "Cart" }, icon("cart"), h("span", { class: "lbl" }, "Cart"), badge),
-      link("/profile", { class: "iconbtn" + (path === "/profile" ? " on" : ""), title: "Profile" }, icon("user"), h("span", { class: "lbl" }, who))));
+      token() ? profileMenu(path, who) : link("/profile", { class: "iconbtn" + (path === "/profile" ? " on" : ""), title: "Profile" }, icon("user"), h("span", { class: "lbl" }, who))));
   listeners = listeners.filter((l) => !l.keep);
   onCart(draw, true); draw();
 }
@@ -810,10 +828,11 @@ function profileView() {
 
   const show = (note) => {
     const u = me() || {};
-    box.replaceChildren(h("h2", {}, "My profile"), ...(note ? [h("div", { class: "msg ok" }, note)] : []),
+    box.replaceChildren(h("div", { style: "display:flex;align-items:center;gap:14px;margin-bottom:14px" },
+        h("h2", { style: "margin:0" }, "My profile"), h("button", { class: "act", onclick: () => edit() }, "Edit")),
+      ...(note ? [h("div", { class: "msg ok" }, note)] : []),
       h("div", { class: "card" }, h("table", {}, h("tbody", {},
-        line("First name", u.given_name), line("Last name", u.family_name), line("Email", u.email), line("Mobile", showMobile(u.phone_number))))),
-      h("div", { class: "row" }, h("button", { class: "act", onclick: () => edit() }, "Edit profile")));
+        line("First name", u.given_name), line("Last name", u.family_name), line("Email", u.email), line("Mobile", showMobile(u.phone_number))))));
   };
 
   const edit = () => {
