@@ -176,13 +176,14 @@ async function archiveView() {
   const all = await api("GET", "/api/order/all"); if (!all) return;
   const done = all.filter(orderFinished);
   const refunds = all.flatMap((o) => (o.refunds || []).filter((r) => !refundOpen(r)).map((r) => ({ o, r })));
-  const when = (t) => t ? new Date(t).toLocaleString() : "-";
   const ot = done.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Placed", "Customer", "Status", "Total", "Items"].map((t) => h("th", {}, t)))),
     h("tbody", {}, done.map((o) => h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, placed(o.created_at)), h("td", {}, who(o)), h("td", {}, o.status, o.cancel_reason ? h("div", { class: "muted", style: "font-size:12px" }, "reason: " + o.cancel_reason) : null), h("td", {}, money(o.total_cents) + " " + o.currency), h("td", {}, itemLines(o.items)))))) : h("p", { class: "muted" }, "No finished orders yet.");
-  const rt = refunds.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Customer", "Item", "Amount", "Reason", "Requested", "Result"].map((t) => h("th", {}, t)))),
-    h("tbody", {}, refunds.map(({ o, r }) => h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, o.customer_id.slice(0, 8)),
-      h("td", {}, itemLines(r.items.map((i) => ({ ...(o.items.find((x) => x.product_id === i.product_id) || {}), ...i })))), h("td", {}, money(r.amount_cents)),
-      h("td", {}, r.reason + (r.note ? " - " + r.note : "")), h("td", {}, when(r.requested_at)), h("td", {}, RETURN_STATUS[r.status] || r.status, r.comment ? h("div", { class: "muted", style: "font-size:12px" }, "our reason: " + r.comment) : null))))) : h("p", { class: "muted" }, "No finished returns yet.");
+  const rt = refunds.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Requested", "Customer", "Status", "Amount", "Item", "Reason"].map((t) => h("th", {}, t)))),
+    h("tbody", {}, refunds.map(({ o, r }) => h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, placed(r.requested_at)), h("td", {}, who(o)),
+      h("td", {}, RETURN_STATUS[r.status] || r.status, r.comment ? h("div", { class: "muted", style: "font-size:12px" }, "our reason: " + r.comment) : null),
+      h("td", {}, money(r.amount_cents) + " " + o.currency),
+      h("td", {}, itemLines(r.items.map((i) => ({ ...(o.items.find((x) => x.product_id === i.product_id) || {}), ...i })))),
+      h("td", {}, r.reason + (r.note ? " - " + r.note : "")))))) : h("p", { class: "muted" }, "No finished returns yet.");
   return h("div", {}, h("div", { class: "card" }, h("h3", {}, "Finished orders"), ot), h("div", { class: "card", style: "margin-top:16px" }, h("h3", {}, "Finished returns"), rt));
 }
 
@@ -240,15 +241,16 @@ async function returnsView() {
       : async () => { try { await act(st); } catch (e) { say(e.message, "err"); } } }, label));
     const track = r.status === "returning" ? niceStep((r.tracking || []).slice(-1)[0]?.status) : "";
     body.append(h("tr", {},
-      h("td", {}, "#" + o.id), h("td", {}, who(o)),
-      h("td", {}, itemLines(r.items.map((i) => ({ ...(o.items.find((x) => x.product_id === i.product_id) || {}), ...i })))), h("td", {}, money(r.amount_cents)),
-      h("td", {}, r.reason + (r.note ? " - " + r.note : "")), h("td", {}, placed(r.requested_at)),
+      h("td", {}, "#" + o.id), h("td", {}, placed(r.requested_at)), h("td", {}, who(o)),
       h("td", {}, RETURN_STATUS[r.status] || r.status, track ? h("div", { class: "muted", style: "font-size:12px" }, "tracking: " + track) : null,
         r.error ? h("div", { style: "font-size:12px;color:var(--bad)" }, "last refund try failed: " + r.error) : null),
+      h("td", {}, money(r.amount_cents) + " " + o.currency),
+      h("td", {}, itemLines(r.items.map((i) => ({ ...(o.items.find((x) => x.product_id === i.product_id) || {}), ...i })))),
+      h("td", {}, r.reason + (r.note ? " - " + r.note : "")),
       h("td", {}, acts.length ? acts : h("span", { class: "muted" }, "moves by itself"))));
   }
   if (!body.children.length) return h("div", { class: "card muted" }, "No open returns. Finished returns are in the Archive tab.");
-  return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Customer", "Item", "Amount", "Reason", "Requested", "Status", "Action"].map((t) => h("th", {}, t)))), body));
+  return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Requested", "Customer", "Status", "Amount", "Item", "Reason", "Action"].map((t) => h("th", {}, t)))), body));
 }
 
 async function inventoryView() {
