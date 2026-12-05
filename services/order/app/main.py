@@ -30,6 +30,8 @@ any_scope = customer_or_staff("ext-api/order.write", "int-api/order.write")
 staff_scope = staff("int-api/order.write")
 
 STAFF_STATUSES = {"packed", "shipped", "delivered", "cancelled"}
+# an order the customer has not paid for stays out of My orders: its items are still in the cart, to buy or remove
+UNPAID_STATUSES = ("pending", "created", "rejected", "abandoned")
 
 
 def _event(order_id: int, event_type: str, payload: dict) -> None:
@@ -65,8 +67,21 @@ class StatusChange(BaseModel):
 @app.get("/api/order")
 def my_orders(c: dict = Depends(place_scope)) -> list[dict]:
     with postgres_connection() as db:
-        ids = [r[0] for r in db.execute("select id from orders where customer_id = %s order by id desc limit 50", (c["sub"],)).fetchall()]
+        ids = [r[0] for r in db.execute(
+            "select id from orders where customer_id = %s and status <> all(%s) order by id desc limit 50", (c["sub"], list(UNPAID_STATUSES))).fetchall()]
         return [_order(db, i) for i in ids]
+
+
+def _abandon_unpaid(customer_id: str) -> None:
+    with postgres_connection() as db:
+        old = [r[0] for r in db.execute("select id from orders where customer_id = %s and status = 'created'", (customer_id,)).fetchall()]
+    for oid in old:
+        _set_status(oid, "abandoned")
+        _event(oid, "abandoned", {"reason": "new checkout"})
+        try:
+            httpx.post(f"{INVENTORY_URL}/internal/release/{oid}", timeout=10)
+        except httpx.HTTPError:
+            log.warning("stock release failed for order %s", oid, exc_info=True)
 
 
 @app.post("/api/order", status_code=201)
@@ -80,6 +95,7 @@ def place_order(c: dict = Depends(place_scope)) -> dict:
     for pid, v in raw.items():
         d = json.loads(v)
         items.append({"product_id": pid.decode() if isinstance(pid, bytes) else pid, "quantity": d["quantity"], "price_cents": d["price_cents"]})
+    _abandon_unpaid(c["sub"])  # checkout again: the earlier unpaid order is dropped and its stock released
     subtotal = sum(i["quantity"] * i["price_cents"] for i in items)
     coupon = redis.get(f"cart:{c['sub']}:coupon")
     # the same rules as the cart view; a coupon that no longer applies is dropped here instead of failing the order
@@ -113,7 +129,6 @@ def place_order(c: dict = Depends(place_scope)) -> dict:
 
     _set_status(order_id, "created")
     _event(order_id, "created", {"total_cents": total, "subtotal_cents": price["subtotal_cents"], "discount_cents": price["discount_cents"], "coupon": price["coupon"]})
-    redis.delete(key, f"cart:{c['sub']}:coupon")
     publish("order.created", {"order_id": order_id, "customer_id": c["sub"], "total_cents": total, "currency": "usd", "items": items})
     with postgres_connection() as db:
         return _order(db, order_id)
@@ -182,6 +197,7 @@ def _on_event(key: str, body: dict) -> None:
             o = _order(db, order_id)
         if changed and o:
             _event(order_id, "paid", {"amount_cents": body.get("amount_cents")})
+            shared_redis().delete(f"cart:{o['customer_id']}", f"cart:{o['customer_id']}:coupon")  # paid: now the cart is empty
             publish("order.paid", {"order_id": order_id, "customer_id": o["customer_id"], "total_cents": o["total_cents"]})
     elif key == "payment.failed":
         _event(order_id, "payment_failed", {})

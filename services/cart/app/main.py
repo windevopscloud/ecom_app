@@ -51,6 +51,10 @@ def _view(c: dict) -> dict:
     return {"items": items, "total_cents": summary["total_cents"], "currency": "usd", "summary": summary}
 
 
+def _wish_key(c: dict) -> str:
+    return f"wish:{c['sub']}"
+
+
 class Coupon(BaseModel):
     code: str = Field(min_length=1, max_length=40)
 
@@ -107,3 +111,27 @@ def remove_coupon(c: dict = Depends(who)) -> dict:
 def clear_cart(c: dict = Depends(who)) -> dict:
     shared_redis().delete(_key(c), _coupon_key(c))
     return _view(c)
+
+
+# ---- wishlist: the products a customer liked (Redis set wish:<customer id>) ----
+
+@app.get("/api/cart/wishlist")
+def get_wishlist(c: dict = Depends(who)) -> dict:
+    return {"ids": sorted(_text(i) for i in shared_redis().smembers(_wish_key(c)))}
+
+
+@app.put("/api/cart/wishlist/{product_id}")
+def add_wish(product_id: str, c: dict = Depends(who)) -> dict:
+    if not product_id or len(product_id) > 64:
+        raise HTTPException(status_code=400, detail="bad product id")
+    redis = shared_redis()
+    if redis.scard(_wish_key(c)) >= 200:
+        raise HTTPException(status_code=400, detail="the wishlist is full")
+    redis.sadd(_wish_key(c), product_id)
+    return get_wishlist(c)
+
+
+@app.delete("/api/cart/wishlist/{product_id}")
+def remove_wish(product_id: str, c: dict = Depends(who)) -> dict:
+    shared_redis().srem(_wish_key(c), product_id)
+    return get_wishlist(c)

@@ -13,13 +13,16 @@
   a { color:var(--accent); text-decoration:none; }
   a:hover { text-decoration:underline; }
   header { position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:12px; padding:10px 20px; background:var(--card); border-bottom:1px solid var(--line); }
-  header .brand { font-size:19px; font-weight:700; color:var(--fg); margin-right:auto; }
+  header .brand { font-size:19px; font-weight:700; color:var(--fg); white-space:nowrap; }
+  header .search { flex:1 1 0; max-width:640px; min-width:120px; height:38px; border-radius:19px; padding:0 16px; }
+  header .gap { flex:0 0 auto; white-space:nowrap; margin-left:auto; display:flex; gap:4px; }
+  @media (max-width:640px) { header { flex-wrap:wrap; } header .search { order:5; flex:1 1 100%; max-width:none; } }
   header .brand:hover { text-decoration:none; }
   .iconbtn { position:relative; display:inline-flex; align-items:center; gap:6px; padding:7px 10px; border-radius:8px; color:var(--muted); background:none; border:0; cursor:pointer; font:inherit; }
   .iconbtn:hover { background:var(--bg); color:var(--fg); text-decoration:none; }
   .iconbtn.on { color:var(--accent); }
   .iconbtn svg { width:22px; height:22px; }
-  .iconbtn .lbl { font-size:13px; }
+  .iconbtn .lbl { font-size:13px; white-space:nowrap; }
   .badge { position:absolute; top:0; right:0; min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:var(--accent); color:var(--accent-fg); font-size:11px; font-weight:700; line-height:18px; text-align:center; }
   main { max-width:1080px; margin:24px auto 60px; padding:0 20px; }
   h2 { margin:0 0 14px; font-size:22px; }
@@ -48,12 +51,39 @@
   button.act[disabled] { opacity:.5; cursor:default; }
   button.ghost { font:inherit; padding:8px 14px; border:1px solid var(--line); border-radius:8px; background:none; color:var(--fg); cursor:pointer; }
   button.link { background:none; border:0; color:var(--accent); cursor:pointer; font:inherit; padding:0; }
-  .qty { display:flex; align-items:center; gap:6px; margin-top:6px; }
-  .qty button { width:32px; height:32px; display:inline-flex; align-items:center; justify-content:center; padding:0; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
-  .qty button:hover { border-color:var(--accent); color:var(--accent); }
-  .qty button.bin:hover { border-color:var(--bad); color:var(--bad); }
-  .qty button svg { width:16px; height:16px; }
-  .qty .n { min-width:28px; text-align:center; font-weight:600; }
+  .qty { display:flex; align-items:center; gap:8px; margin-top:8px; min-height:38px; }
+  .qty button.add { width:100%; height:38px; border-radius:19px; background:#ffd814; border:1px solid #fcd200; color:#111; font:inherit; font-weight:600; cursor:pointer; }
+  .qty button.add:hover { background:#f7ca00; }
+  .qty button.gocart { flex:1; min-width:0; height:38px; border-radius:19px; background:var(--card); border:1px solid var(--line); color:var(--fg); font:inherit; font-weight:600; font-size:13px; cursor:pointer; white-space:nowrap; padding:0 6px; }
+  .qty button.gocart:hover { border-color:var(--accent); color:var(--accent); }
+  .stepper { display:flex; align-items:center; height:38px; border:2px solid #ffd814; border-radius:19px; overflow:hidden; background:var(--card); }
+  .stepper button { width:34px; height:100%; border:0; background:var(--bg); color:var(--fg); cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0; }
+  .stepper button:hover { color:var(--accent); }
+  .stepper button.bin:hover { color:var(--bad); }
+  .stepper svg { width:16px; height:16px; }
+  .stepper .n { min-width:26px; text-align:center; font-weight:600; }
+  .signin { border-top:1px solid var(--line); margin-top:14px; padding-top:12px; }
+  .signin h3 { margin:0 0 4px; font-size:15px; }
+  .cpbox { background:var(--bg); border-radius:8px; padding:12px; margin:10px 0; }
+  .cpbox p { margin:0 0 8px; }
+  .mob { display:flex; align-items:center; gap:0; }
+  .mob .cc { padding:8px 10px; border:1px solid var(--line); border-right:0; border-radius:8px 0 0 8px; background:var(--bg); color:var(--muted); white-space:nowrap; }
+  .mob input { flex:1; border-radius:0 8px 8px 0; }
+  .thumbwrap { position:relative; }
+  .heart { position:absolute; top:8px; right:8px; width:34px; height:34px; border-radius:50%; border:0; background:rgba(255,255,255,.92); color:#555; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; padding:0; }
+  .heart svg { width:18px; height:18px; }
+  .heart.on { color:#d32f2f; }
+  .heart.on svg { fill:currentColor; }
+  .heart.inline { position:static; background:var(--bg); border:1px solid var(--line); }
+  .acct { display:grid; grid-template-columns:190px minmax(0,1fr); gap:18px; align-items:start; }
+  .acctnav { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px; position:sticky; top:70px; }
+  .acctnav a, .acctnav button { display:flex; align-items:center; gap:10px; width:100%; height:38px; padding:0 10px; border:0; border-radius:8px; background:none; color:var(--fg); font:inherit; cursor:pointer; text-align:left; }
+  .acctnav a:hover, .acctnav button:hover { background:var(--bg); text-decoration:none; }
+  .acctnav a.on { background:color-mix(in srgb, var(--accent) 14%, transparent); color:var(--accent); font-weight:600; }
+  .acctnav hr { border:0; border-top:1px solid var(--line); margin:6px 0; }
+  .acctnav .out { color:var(--bad); }
+  .acctnav svg { width:18px; height:18px; }
+  @media (max-width: 700px) { .acct { grid-template-columns:1fr; } .acctnav { position:static; } }
   .msg { padding:10px 14px; border-radius:8px; margin-bottom:14px; }
   .msg.err { background:color-mix(in srgb, var(--bad) 15%, transparent); color:var(--bad); }
   .msg.ok { background:color-mix(in srgb, var(--ok) 15%, transparent); color:var(--ok); }
@@ -101,7 +131,8 @@ let stripeJs = null;
 let listeners = [];
 let timers = [];
 let busy = false;
-const state = { qty: {}, count: 0 };
+const state = { qty: {}, count: 0, wish: new Set() };
+const GUEST_WISH = "ecom.wish";
 const GUEST_CART = "ecom.cart";
 
 const ICONS = {
@@ -110,6 +141,9 @@ const ICONS = {
   user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></svg>',
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.6-9-9.2C1.8 7.6 3.700 4.500 7 4.500c2 0 3.500 1.100 5 3 1.500-1.900 3-3 5-3 3.300 0 5.200 3.100 4 6.300-2 4.600-9 9.200-9 9.200z"/></svg>',
+  box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/></svg>',
+  logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5v16h4"/><path d="M16 8l4 4-4 4M20 12H9"/></svg>',
   minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg>',
 };
 const EMOJI = { "sku-1001": "👟", "sku-1002": "👟", "sku-1003": "🧴", "sku-1004": "🎒", "sku-1005": "🧦", "sku-1006": "🧥", "sku-1007": "🏔️", "sku-1008": "🔦", "sku-1009": "🩳", "sku-1010": "👕", "sku-1011": "🥾", "sku-1012": "🩴" };
@@ -194,7 +228,9 @@ function me() {  // name, e-mail and mobile from the ID token
     const part = (sessionStorage.getItem("id_token") || "").split(".")[1];
     if (!part) return null;
     const bin = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
-    return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+    const claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+    let edited = {}; try { edited = JSON.parse(sessionStorage.getItem("profile") || "{}"); } catch (e) { /* none */ }
+    return { ...claims, ...edited };  // what the customer changed in this session wins over the ID token
   } catch (e) { return null; }
 }
 function logout() {
@@ -207,9 +243,12 @@ class NeedLogin extends Error { constructor() { super("Please sign in"); } }
 async function api(method, path, body) {  // customer API (needs the token)
   const t = token();
   if (!t) throw new NeedLogin();
-  const r = await fetch(cfg.api_base + path, {
-    method, headers: { Authorization: "Bearer " + t, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined,
-  });
+  let r;
+  try {
+    r = await fetch(cfg.api_base + path, {
+      method, headers: { Authorization: "Bearer " + t, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) { throw new Error("The server did not answer (" + method + " " + path + "). The service may have failed: check its pod logs."); }
   if (r.status === 401) { sessionStorage.removeItem("token"); sessionStorage.removeItem("token_exp"); renderHeader(); throw new NeedLogin(); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(data.detail || data.message || ("HTTP " + r.status)); e.status = r.status; throw e; }
@@ -293,31 +332,60 @@ async function mergeGuestCart() {  // after sign-in: what was put in the cart be
   for (const [pid, q] of Object.entries(g.items)) { try { await api("PUT", "/api/cart/items", { product_id: pid, quantity: q }); } catch (e) { /* product gone */ } }
   if (g.coupon) { try { await api("PUT", "/api/cart/coupon", { code: g.coupon }); } catch (e) { /* no longer valid */ } }
   saveGuest({ items: {}, coupon: null });
+  for (const pid of guestWish()) { try { await api("PUT", "/api/cart/wishlist/" + encodeURIComponent(pid)); } catch (e) { /* product gone */ } }
+  saveGuestWish([]);
 }
 
+// ---------- wishlist (browser copy until sign-in, then the cart service) ----------
+const guestWish = () => { try { return JSON.parse(localStorage.getItem(GUEST_WISH)) || []; } catch (e) { return []; } };
+const saveGuestWish = (l) => { try { localStorage.setItem(GUEST_WISH, JSON.stringify(l)); } catch (e) { /* private mode */ } };
+async function loadWish() {
+  const ids = token() ? (await api("GET", "/api/cart/wishlist")).ids : guestWish();
+  state.wish = new Set(ids); notify();
+  return ids;
+}
+async function toggleWish(pid) {
+  const on = state.wish.has(pid);
+  if (token()) {
+    const d = await api(on ? "DELETE" : "PUT", "/api/cart/wishlist/" + encodeURIComponent(pid));
+    state.wish = new Set(d.ids);
+  } else {
+    const l = guestWish().filter((x) => x !== pid); if (!on) l.push(pid);
+    saveGuestWish(l); state.wish = new Set(l);
+  }
+  notify();
+}
+function heart(pid, inline) {  // the heart on a product: liked products go to My wishlist
+  const b = h("button", { class: "heart" + (inline ? " inline" : ""), onclick: () => act(() => toggleWish(pid)) }, icon("heart"));
+  const draw = () => { const on = state.wish.has(pid); b.classList.toggle("on", on); b.title = on ? "Remove from wishlist" : "Add to wishlist"; b.setAttribute("aria-label", b.title); };
+  onCart(draw); draw();
+  return b;
+}
+function thumbHeart(p, cls) { return h("div", { class: "thumbwrap" }, link("/product/" + encodeURIComponent(p.id || p.product_id), {}, thumb(p, cls)), heart(p.id || p.product_id)); }
+
 // ---------- shared pieces ----------
-function qtyControl(p) {  // Add to cart, or - n + and the bin; follows the cart
+function stepper(n, set) {  // - n + ; the minus becomes the bin at 1
+  return h("div", { class: "stepper" },
+    n === 1
+      ? h("button", { class: "bin", title: "Remove from cart", "aria-label": "Remove from cart", onclick: () => set(0) }, icon("trash"))
+      : h("button", { title: "One less", "aria-label": "One less", onclick: () => set(n - 1) }, icon("minus")),
+    h("span", { class: "n" }, n),
+    h("button", { title: "One more", "aria-label": "One more", onclick: () => set(n + 1) }, icon("plus")));
+}
+function qtyControl(p) {  // one wide Add to cart button; once added: Go to cart on the left, - n + on the right
   const pid = p.id || p.product_id;
   const box = h("div", { class: "qty" });
   const draw = () => {
     const n = state.qty[pid] || 0;
-    if (n === 0) {
-      box.replaceChildren(h("button", { class: "act", onclick: () => act(() => setQty(pid, 1)) }, "Add to cart"));
-    } else {
-      box.replaceChildren(
-        h("button", { title: "One less", onclick: () => act(() => setQty(pid, n - 1)) }, icon("minus")),
-        h("span", { class: "n" }, n),
-        h("button", { title: "One more", onclick: () => act(() => setQty(pid, n + 1)) }, icon("plus")),
-        h("button", { class: "bin", title: "Remove from cart", onclick: () => act(() => setQty(pid, 0)) }, icon("trash")),
-      );
-    }
+    if (n === 0) box.replaceChildren(h("button", { class: "add", onclick: () => act(() => setQty(pid, 1)) }, "Add to cart"));
+    else box.replaceChildren(h("button", { class: "gocart", onclick: () => go("/cart") }, "Go to cart"), stepper(n, (q) => act(() => setQty(pid, q))));
   };
   onCart(draw); draw();
   return box;
 }
 function productCard(p) {
   return h("div", { class: "card" },
-    link("/product/" + encodeURIComponent(p.id), {}, thumb(p)),
+    thumbHeart(p),
     link("/product/" + encodeURIComponent(p.id), { class: "pname" }, p.name),
     h("span", { class: "muted small" }, p.category || ""),
     h("span", { class: "small" }, p.description),
@@ -347,12 +415,17 @@ function renderHeader() {
   const badge = h("span", { class: "badge", hidden: true });
   const draw = () => { badge.textContent = state.count; badge.hidden = state.count === 0; };
   const u = me();
-  const who = token() && u ? (u.given_name || u.email || "Profile") : "Sign in";
+  const who = token() ? ((u && u.given_name) || "Profile") : "Sign in";  // the first name, never the e-mail address
+  const cat = new URLSearchParams(location.search).get("category") || "";
+  const search = h("input", { type: "search", class: "search", placeholder: "Search products", "aria-label": "Search products", value: path === "/" ? new URLSearchParams(location.search).get("q") || "" : "" });
+  search.onkeydown = (ev) => { if (ev.key === "Enter") go("/?" + new URLSearchParams({ ...(cat && path === "/" ? { category: cat } : {}), ...(search.value.trim() ? { q: search.value.trim() } : {}) })); };
   $("header").replaceChildren(
     link("/", { class: "brand" }, "ecom shop"),
-    link("/", { class: "iconbtn" + (path === "/" ? " on" : ""), title: "Home" }, icon("home"), h("span", { class: "lbl" }, "Home")),
-    link("/cart", { class: "iconbtn" + (path === "/cart" ? " on" : ""), title: "Cart" }, icon("cart"), h("span", { class: "lbl" }, "Cart"), badge),
-    link("/profile", { class: "iconbtn" + (path === "/profile" ? " on" : ""), title: "Profile" }, icon("user"), h("span", { class: "lbl" }, who)));
+    search,
+    h("div", { class: "gap" },
+      link("/", { class: "iconbtn" + (path === "/" ? " on" : ""), title: "Home" }, icon("home"), h("span", { class: "lbl" }, "Home")),
+      link("/cart", { class: "iconbtn" + (path === "/cart" ? " on" : ""), title: "Cart" }, icon("cart"), h("span", { class: "lbl" }, "Cart"), badge),
+      link("/profile", { class: "iconbtn" + (path === "/profile" ? " on" : ""), title: "Profile" }, icon("user"), h("span", { class: "lbl" }, who))));
   listeners = listeners.filter((l) => !l.keep);
   onCart(draw, true); draw();
 }
@@ -365,18 +438,16 @@ async function homeView() {
   const all = await products();
   const cats = [...new Set(all.map((p) => p.category).filter(Boolean))].sort();
   const list = all.filter((p) => (!cat || p.category === cat) && (!q || (p.name + " " + p.description).toLowerCase().includes(q)));
-  const search = h("input", { type: "search", placeholder: "Search products", value: params.get("q") || "", style: "min-width:200px" });
-  search.onkeydown = (ev) => { if (ev.key === "Enter") go("/?" + new URLSearchParams({ ...(cat ? { category: cat } : {}), ...(search.value ? { q: search.value } : {}) })); };
   const chip = (label, value) => h("button", { class: "chip" + (cat === value ? " on" : ""), onclick: () => go(value ? "/?category=" + encodeURIComponent(value) : "/") }, label);
   return h("div", {},
-    h("div", { class: "chips" }, chip("All", ""), cats.map((c) => chip(nice(c), c)), h("span", { class: "spacer" }), search),
+    h("div", { class: "chips" }, chip("All", ""), cats.map((c) => chip(nice(c), c))),
     list.length ? h("div", { class: "grid" }, list.map(productCard)) : h("div", { class: "card muted" }, "No products match."));
 }
 
 async function productView(id) {
   const p = await pub("GET", "/api/products/" + encodeURIComponent(id));
   const strip = h("div", { class: "strip" }, p.related.map((r) => h("div", { class: "card" },
-    link("/product/" + encodeURIComponent(r.id), {}, thumb(r)),
+    thumbHeart(r),
     link("/product/" + encodeURIComponent(r.id), { class: "pname" }, r.name),
     h("span", { class: "price" }, money(r.price_cents)),
     qtyControl(r))));
@@ -384,7 +455,7 @@ async function productView(id) {
   return h("div", {},
     h("p", { class: "muted small" }, link("/", {}, "Home"), " / ", link("/?category=" + encodeURIComponent(p.category), {}, nice(p.category)), " / ", p.name),
     h("div", { class: "card two", style: "grid-template-columns:minmax(0,1fr) minmax(0,1fr)" },
-      thumb(p, "big"),
+      h("div", { class: "thumbwrap" }, thumb(p, "big"), heart(p.id)),
       h("div", {},
         h("h2", {}, p.name), h("span", { class: "tag" }, nice(p.category)),
         h("p", {}, p.description),
@@ -410,34 +481,39 @@ async function cartView() {
   const couponBox = s.coupon
     ? h("div", { class: "row between" }, h("span", {}, h("span", { class: "tag ok" }, s.coupon), " ", h("span", { class: "muted small" }, s.coupon_description || "applied")),
         h("button", { class: "link", onclick: () => act(async () => { await dropCoupon(); render(); }) }, "Remove"))
-    : h("div", {}, h("div", { class: "coupon" }, code,
-        h("button", { class: "ghost", onclick: () => act(async () => { if (!code.value.trim()) throw new Error("Type a coupon code"); await applyCoupon(code.value.trim()); render(); }) }, "Apply")),
-        h("div", { class: "muted small" }, "Try WELCOME10, SAVE20 (orders from $100) or FREESHIP."));
-  const checkout = h("button", { class: "act", style: "width:100%;margin-top:14px", onclick: () => act(async () => {
-    if (!token()) { $("main").prepend(authPromptBox()); window.scrollTo(0, 0); return; }
+    : token()
+      ? h("div", {}, h("div", { class: "coupon" }, code,
+          h("button", { class: "ghost", onclick: () => act(async () => { if (!code.value.trim()) throw new Error("Type a coupon code"); await applyCoupon(code.value.trim()); render(); }) }, "Apply")),
+          h("div", { class: "muted small" }, "Try WELCOME10, SAVE20 (orders from $100) or FREESHIP."))
+      : h("div", { class: "cpbox" }, h("p", { class: "muted small" }, "Have a coupon? Sign in or register to use it."),
+          h("div", { class: "row" },
+            h("button", { class: "ghost", onclick: () => startLogin("/cart") }, "Sign in"),
+            h("button", { class: "ghost", onclick: () => { sessionStorage.setItem("return_to", "/cart"); go("/register"); } }, "Register")));
+  const signin = h("div", { class: "signin", hidden: true },
+    h("h3", {}, "Sign in to continue"),
+    h("p", { class: "muted small" }, "Your cart and coupon are kept. You come back here after signing in."),
+    h("button", { class: "act", style: "width:100%", onclick: () => startLogin("/cart") }, "Sign in"),
+    h("p", { class: "muted small", style: "text-align:center;margin-bottom:0" }, "New here? ",
+      h("button", { class: "link", onclick: () => { sessionStorage.setItem("return_to", "/cart"); go("/register"); } }, "Create account")));
+  const checkout = h("button", { class: "act", style: "width:100%;margin-top:14px;border-radius:19px;height:38px;background:#ffd814;color:#111", onclick: () => act(async () => {
+    if (!token()) { signin.hidden = false; if (signin.scrollIntoView) signin.scrollIntoView({ block: "nearest" }); return; }
     const o = await api("POST", "/api/order");
     go("/pay/" + o.id);
   }) }, "Checkout");
-  const authPromptBox = () => { const old = $("authbox"); if (old) old.remove(); const b = authPrompt("/cart", "Sign in or create an account to check out"); b.id = "authbox"; return b; };
   return h("div", {}, h("h2", {}, "Your cart"),
     h("div", { class: "two" },
       h("div", { class: "card" }, h("table", {}, lines)),
-      h("div", { class: "card" }, h("h3", {}, "Order summary"), couponBox, summaryTable(s), checkout,
+      h("div", { class: "card" }, h("h3", {}, "Order summary"), summaryTable(s), couponBox, checkout, signin,
         s.coupon_error ? h("div", { class: "msg err", style: "margin-top:10px" }, s.coupon_error) : null)));
 }
 function qtyControlFor(i) {  // like qtyControl, but the whole cart page is drawn again because totals change
-  const change = (q) => act(async () => { await setQty(i.product_id, q); render(); });
-  return h("div", { class: "qty" },
-    h("button", { title: "One less", onclick: () => change(i.quantity - 1) }, icon("minus")),
-    h("span", { class: "n" }, i.quantity),
-    h("button", { title: "One more", onclick: () => change(i.quantity + 1) }, icon("plus")),
-    h("button", { class: "bin", title: "Remove from cart", onclick: () => change(0) }, icon("trash")));
+  return h("div", { class: "qty" }, stepper(i.quantity, (q) => act(async () => { await setQty(i.product_id, q); render(); })));
 }
 
 async function payView(orderId) {
   const o = await api("GET", "/api/order/" + orderId);
   if (o.status === "paid" || o.status === "delivered") { go("/order/" + orderId); return null; }
-  if (o.status !== "created") return h("div", { class: "card" }, h("p", {}, "Order #" + orderId + " is " + nice(o.status) + " and cannot be paid."), link("/orders", {}, "My orders"));
+  if (o.status !== "created") return h("div", { class: "card" }, h("p", {}, "Order #" + orderId + " is " + nice(o.status) + " and cannot be paid."), link("/cart", {}, "Back to cart"));
   const name = h("input", { placeholder: "Name on card", autocomplete: "cc-name" });
   const prefill = me(); if (prefill) name.value = [prefill.given_name, prefill.family_name].filter(Boolean).join(" ");
   const result = h("div", {});
@@ -525,15 +601,110 @@ async function ordersView() {
         h("button", { class: "ghost", onclick: () => go("/order/" + o.id) }, "Track"))))));
 }
 
+async function wishlistView() {
+  if (!token()) return authPrompt("/wishlist", "Sign in to see your wishlist");
+  const ids = await loadWish();
+  const all = await products();
+  const list = ids.map((id) => all.find((p) => p.id === id)).filter(Boolean);
+  if (!list.length) return h("div", {}, h("h2", {}, "My wishlist"), h("div", { class: "card center" }, h("h3", {}, "Your wishlist is empty"), h("p", { class: "muted" }, "Tap the heart on a product to save it here."), h("button", { class: "act", onclick: () => go("/") }, "Browse products")));
+  return h("div", {}, h("h2", {}, "My wishlist"), list.map((p) => h("div", { class: "card" },
+    h("div", { class: "row", style: "flex-wrap:nowrap" },
+      link("/product/" + encodeURIComponent(p.id), {}, thumb(p, "small")),
+      h("div", { style: "flex:1;min-width:0" }, link("/product/" + encodeURIComponent(p.id), { class: "pname" }, p.name), h("div", { class: "muted small" }, p.category || ""), h("div", { class: "price" }, money(p.price_cents))),
+      h("div", { style: "width:220px;max-width:50%" }, qtyControl(p),
+        h("button", { class: "link small", style: "margin-top:6px", onclick: () => act(async () => { await toggleWish(p.id); render(); }) }, "Remove from wishlist"))))));
+}
+function accountShell(path, content) {  // the left menu on My profile, My orders, order pages and My wishlist
+  const item = (to, label, ico, on) => link(to, { class: on ? "on" : "" }, icon(ico), label);
+  return h("div", { class: "acct" },
+    h("nav", { class: "acctnav" },
+      item("/profile", "My profile", "user", path === "/profile"),
+      item("/orders", "My orders", "box", path === "/orders" || path.startsWith("/order/")),
+      item("/wishlist", "My wishlist", "heart", path === "/wishlist"),
+      h("hr", {}), h("button", { class: "out", onclick: logout }, icon("logout"), "Sign out")),
+    h("div", { style: "min-width:0" }, content));
+}
+
 function profileView() {
   if (!token()) return authPrompt("/profile", "Sign in to see your profile");
-  const u = me() || {};
+  const box = h("div", {});
   const line = (k, v) => h("tr", {}, h("td", { class: "muted", style: "width:140px" }, k), h("td", {}, v || "-"));
-  return h("div", {}, h("h2", {}, "My profile"),
-    h("div", { class: "card" }, h("table", {}, h("tbody", {},
-      line("First name", u.given_name), line("Last name", u.family_name), line("Email", u.email), line("Mobile", u.phone_number)))),
-    h("div", { class: "row" }, h("button", { class: "act", onclick: () => go("/orders") }, "My orders"), h("button", { class: "ghost", onclick: () => go("/cart") }, "My cart"), h("button", { class: "ghost", onclick: logout }, "Sign out")));
+  const tokenHint = (e) => /scope|access token/i.test(e.message) ? "Sign out and sign in again, then edit your profile." : e.message;
+
+  const show = (note) => {
+    const u = me() || {};
+    box.replaceChildren(h("h2", {}, "My profile"), ...(note ? [h("div", { class: "msg ok" }, note)] : []),
+      h("div", { class: "card" }, h("table", {}, h("tbody", {},
+        line("First name", u.given_name), line("Last name", u.family_name), line("Email", u.email), line("Mobile", showMobile(u.phone_number))))),
+      h("div", { class: "row" }, h("button", { class: "act", onclick: () => edit() }, "Edit profile")));
+  };
+
+  const edit = () => {
+    const u = me() || {};
+    const err = h("div", {});
+    const first = h("input", { id: "p_first", value: u.given_name || "", maxlength: "60", autocomplete: "given-name" });
+    const last = h("input", { id: "p_last", value: u.family_name || "", maxlength: "60", autocomplete: "family-name" });
+    const mobile = h("input", { id: "p_mobile", type: "tel", inputmode: "numeric", maxlength: "12", placeholder: "50 123 4567", value: uaeFormat(u.phone_number || ""), oninput: (e) => { e.target.value = uaeFormat(e.target.value); } });
+    const email = h("input", { id: "p_email", value: u.email || "", disabled: true });
+    const save = h("button", { class: "act", style: "margin-top:16px" }, "Save and send code");
+    box.replaceChildren(h("h2", {}, "Edit profile"),
+      h("div", { class: "card", style: "max-width:520px" },
+        h("label", { for: "p_first" }, "First name"), first,
+        h("label", { for: "p_last" }, "Last name"), last,
+        h("label", { for: "p_mobile" }, "UAE mobile number"), h("div", { class: "mob" }, h("span", { class: "cc" }, "+971"), mobile),
+        h("label", { for: "p_email" }, "Email"), email,
+        h("div", { class: "muted small" }, "Your email is your sign-in, so it cannot be changed."),
+        h("div", { class: "row" }, save, h("button", { class: "ghost", style: "margin-top:16px", onclick: () => show() }, "Cancel")), err));
+    save.onclick = () => act(async () => {
+      const f = first.value.trim(), l = last.value.trim(), m = uaeDigits(mobile.value);
+      const bad = !f ? "Type your first name" : !l ? "Type your last name" : !/^5[024568]\d{7}$/.test(m) ? "Enter a valid UAE mobile, like 50 123 4567" : "";
+      if (bad) { err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, bad)); return; }
+      const changes = { given_name: f, family_name: l, phone_number: "+971" + m };
+      if (changes.given_name === (u.given_name || "") && changes.family_name === (u.family_name || "") && changes.phone_number === u.phone_number) {
+        err.replaceChildren(h("div", { class: "msg", style: "margin-top:12px" }, "Nothing changed")); return;
+      }
+      try { await idp("GetUserAttributeVerificationCode", { AccessToken: token(), AttributeName: "email" }); }
+      catch (e) { err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, tokenHint(e))); return; }
+      confirm(changes);
+    });
+  };
+
+  const confirm = (changes, note) => {  // the code goes to the account's e-mail; the change is saved only after it is verified
+    const u = me() || {};
+    const code = h("input", { id: "p_code", inputmode: "numeric", autocomplete: "one-time-code", placeholder: "6-digit code", maxlength: "10" });
+    const msg = h("div", {}, note ? h("div", { class: "msg ok" }, note) : null);
+    const ok = h("button", { class: "act", style: "margin-top:16px" }, "Confirm and save");
+    box.replaceChildren(h("h2", {}, "Check your email"),
+      h("div", { class: "card", style: "max-width:520px" },
+        h("p", {}, "We sent a code to ", h("strong", {}, u.email), ". Type it to save your changes."),
+        h("label", { for: "p_code" }, "Verification code"), code,
+        h("div", { class: "row" }, ok, h("button", { class: "ghost", style: "margin-top:16px", onclick: () => show() }, "Cancel")), msg,
+        h("p", { class: "muted small" }, "No email? Look in the spam folder, or ",
+          h("button", { class: "link", onclick: () => act(async () => { await idp("GetUserAttributeVerificationCode", { AccessToken: token(), AttributeName: "email" }); confirm(changes, "A new code is on its way."); }) }, "send the code again"), ".")));
+    ok.onclick = () => act(async () => {
+      if (!code.value.trim()) { msg.replaceChildren(h("div", { class: "msg err" }, "Type the code from the email")); return; }
+      try {
+        await idp("VerifyUserAttribute", { AccessToken: token(), AttributeName: "email", Code: code.value.trim() });
+        await idp("UpdateUserAttributes", { AccessToken: token(), UserAttributes: Object.entries(changes).map(([Name, Value]) => ({ Name, Value })) });
+      } catch (e) { msg.replaceChildren(h("div", { class: "msg err" }, tokenHint(e))); return; }
+      sessionStorage.setItem("profile", JSON.stringify({ ...(JSON.parse(sessionStorage.getItem("profile") || "{}")), ...changes }));
+      renderHeader();
+      show("Your profile is updated.");
+    });
+  };
+
+  show();
+  return box;
 }
+
+function uaeDigits(v) {  // digits after +971: drops spaces, a leading +971/971 and a leading 0; at most 9
+  let d = String(v || "").replace(/\D/g, "");
+  if (d.startsWith("971")) d = d.slice(3);
+  if (d.startsWith("0")) d = d.slice(1);
+  return d.slice(0, 9);
+}
+function uaeFormat(v) { const d = uaeDigits(v); return [d.slice(0, 2), d.slice(2, 5), d.slice(5)].filter(Boolean).join(" "); }
+function showMobile(p) { return p && /^\+971\d{9}$/.test(p) ? "+971 " + uaeFormat(p) : p; }
 
 function registerView() {
   if (token()) return h("div", { class: "card center" }, h("p", {}, "You are signed in."), h("button", { class: "act", onclick: () => go("/") }, "Home"));
@@ -547,7 +718,10 @@ function registerView() {
       h("p", { class: "muted small" }, "We send a verification code to your e-mail."),
       ...f("r_first", "First name", { autocomplete: "given-name", maxlength: "60" }),
       ...f("r_last", "Last name", { autocomplete: "family-name", maxlength: "60" }),
-      ...f("r_mobile", "Mobile number with country code", { type: "tel", autocomplete: "tel", placeholder: "+919812345678" }),
+      h("label", { for: "r_mobile" }, "UAE mobile number"),
+      h("div", { class: "mob" }, h("span", { class: "cc" }, "+971"),
+        h("input", { id: "r_mobile", type: "tel", inputmode: "numeric", autocomplete: "tel-national", placeholder: "50 123 4567", maxlength: "12",
+          oninput: (e) => { e.target.value = uaeFormat(e.target.value); } })),
       ...f("r_email", "E-mail", { type: "email", autocomplete: "email" }),
       ...f("r_pw", "Password", { type: "password", autocomplete: "new-password" }),
       h("div", { class: "muted small" }, "At least 8 characters with an upper case letter, a lower case letter, a number and a symbol."),
@@ -556,16 +730,16 @@ function registerView() {
       h("p", { class: "muted small" }, "Already have an account? ", h("button", { class: "link", onclick: () => startLogin(returnTo()) }, "Sign in")));
     submit.onclick = () => act(async () => {
       const v = (id) => $(id).value.trim();
-      const first = v("r_first"), last = v("r_last"), mobile = v("r_mobile").replace(/[\s()-]/g, ""), email = v("r_email").toLowerCase(), pw = $("r_pw").value;
+      const first = v("r_first"), last = v("r_last"), mobile = uaeDigits(v("r_mobile")), email = v("r_email").toLowerCase(), pw = $("r_pw").value;
       const bad = !first ? "Type your first name" : !last ? "Type your last name"
-        : !/^\+[1-9]\d{7,14}$/.test(mobile) ? "Mobile number needs the country code, for example +919812345678"
+        : !/^5[024568]\d{7}$/.test(mobile) ? "Enter a valid UAE mobile, like 50 123 4567"
         : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? "Type a valid e-mail address"
         : pw.length < 8 ? "The password needs at least 8 characters" : pw !== $("r_pw2").value ? "The passwords are not the same" : "";
       if (bad) { err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, bad)); return; }
       submit.disabled = true;
       try {
         await idp("SignUp", { ClientId: cfg.client_id, Username: email, Password: pw, UserAttributes: [
-          { Name: "email", Value: email }, { Name: "given_name", Value: first }, { Name: "family_name", Value: last }, { Name: "phone_number", Value: mobile } ] });
+          { Name: "email", Value: email }, { Name: "given_name", Value: first }, { Name: "family_name", Value: last }, { Name: "phone_number", Value: "+971" + mobile } ] });
       } catch (e) { submit.disabled = false; err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, e.message)); return; }
       verify(email);
     });
@@ -611,14 +785,17 @@ async function render() {
     else if ((m = path.match(/^\/order\/(\d+)$/))) el = await orderView(m[1]);
     else if (path === "/orders") el = await ordersView();
     else if (path === "/profile") el = profileView();
+    else if (path === "/wishlist") el = await wishlistView();
     else if (path === "/register") el = registerView();
     else el = h("div", { class: "card center" }, h("h3", {}, "Page not found"), h("button", { class: "act", onclick: () => go("/") }, "Home"));
   } catch (e) {
     el = e instanceof NeedLogin ? authPrompt(path, "Sign in to continue") : h("div", { class: "msg err" }, e.message || String(e));
   }
+  if (el && (path === "/profile" || path === "/orders" || path === "/wishlist" || /^\/order\/\d+$/.test(path)) && token()) el = accountShell(path, el);
   if (el) main.replaceChildren(el);
   // the cart page loaded the cart itself; the other pages need the count (and which products are in the cart) from the cart service
   if (token()) { if (path !== "/cart") { try { await loadCart(); } catch (e) { /* header count only */ } } } else setState(Object.entries(guest().items));
+  try { await loadWish(); } catch (e) { /* hearts stay empty */ }
 }
 
 async function start() {

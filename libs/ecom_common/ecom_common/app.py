@@ -65,6 +65,21 @@ def create_app(service: str) -> FastAPI:
             max_age=600,
         )
 
+    # An unhandled error is answered by Starlette outside the CORS middleware, so the browser shows "NetworkError" and hides the 500.
+    # This handler logs the error and answers with JSON plus the CORS header, so the page can show what failed.
+    allowed = [o.strip() for o in (origin or "").split(",") if o.strip()]
+
+    from fastapi import Request
+
+    @app.exception_handler(Exception)
+    async def unhandled(request: Request, exc: Exception) -> JSONResponse:
+        logging.getLogger("ecom.error").exception("unhandled error on %s %s", request.method, request.url.path)
+        headers = {}
+        req_origin = request.headers.get("origin")
+        if req_origin and req_origin in allowed:
+            headers = {"Access-Control-Allow-Origin": req_origin, "Vary": "Origin"}
+        return JSONResponse({"detail": f"{type(exc).__name__}: {exc}"[:300]}, status_code=500, headers=headers)
+
     from ecom_common.tracing import setup_tracing
 
     setup_tracing(app, service)

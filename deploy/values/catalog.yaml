@@ -10,4 +10,4 @@ env:
   API_BASE: https://extsvc-ecom.windevopscloud.com
   COGNITO_REGION: us-east-1
   # email, profile and phone let the page read the customer's name, e-mail and mobile number for the profile page
-  COGNITO_SCOPES: openid email profile phone ext-api/catalog.read ext-api/cart.write ext-api/order.write ext-api/payment.write ext-api/delivery.read
+  COGNITO_SCOPES: openid email profile phone aws.cognito.signin.user.admin ext-api/catalog.read ext-api/cart.write ext-api/order.write ext-api/payment.write ext-api/delivery.read
