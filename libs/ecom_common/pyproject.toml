@@ -5,13 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ecom-common"
 version = "0.2.0"
-description = "Shared FastAPI setup for the ecom services: app factory, health endpoints, JSON logging, tracing, token claims, events, secret lookup, datastore connections"
+description = "Shared FastAPI setup for the ecom services: app factory, health endpoints, JSON logging, tracing, token claims, events (RabbitMQ and Kafka), secret lookup, datastore connections"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115.14,<0.116",
   "uvicorn[standard]>=0.30,<1.0",
   "boto3>=1.34,<2.0",
   "httpx>=0.27,<1.0",
+  "confluent-kafka>=2.6,<3.0",
   "opentelemetry-sdk>=1.27,<2.0",
   "opentelemetry-exporter-otlp-proto-http>=1.27,<2.0",
   "opentelemetry-instrumentation-fastapi>=0.48b0,<1.0",

@@ -1,10 +1,16 @@
-"""Orders. A customer turns the cart into an order; the order is stored in PostgreSQL, its history in Cassandra (order_events),
-stock is reserved at the inventory service, and the other services learn about it through RabbitMQ events:
+"""Orders. A customer turns the cart into an order; the order is stored in PostgreSQL, its history in Cassandra (order_events).
+The other services learn about it through events:
 
-  publishes  order.created  (payment makes a payment record, notification tells the customer)
-             order.paid     (delivery starts a delivery)
-             order.status   (staff changed the status)
-  consumes   payment.succeeded, payment.failed, delivery.updated
+  Kafka     publishes  order.created     (inventory reserves the stock)
+                       order.confirmed   (stock reserved: payment makes the payment record, notification tells the customer)
+                       order.cancelled, order.abandoned  (inventory gives the stock back)
+                       refund.requested  (payment makes the Stripe refund)           all on ecom.order.events
+            consumes   inventory.reserved, inventory.rejected (ecom.inventory.events)
+                       payment.succeeded, payment.failed, refund.completed, refund.failed (ecom.payment.events)
+  RabbitMQ  publishes  order.paid (delivery starts a delivery), order.status (staff changed the status), order.refund (refund step)
+            consumes   delivery.updated (the order follows the delivery)
+
+A new order is "pending" until inventory answers; then it is "created" (waiting for payment) or "rejected" (not enough stock).
 """
 import json
 import logging
@@ -16,7 +22,6 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
-import httpx
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -24,15 +29,12 @@ from ecom_common import create_app, pricing
 from ecom_common.auth import customer, customer_or_staff, staff
 from ecom_common.datastores import postgres_connection, shared_cassandra, shared_redis, utc_iso
 from ecom_common.events import publish, start_consumer
+from ecom_common.kafka_events import INVENTORY_TOPIC, ORDER_TOPIC, PAYMENT_TOPIC, publish_event, start_event_consumer
 
 log = logging.getLogger("order")
 app = create_app("order")
 
-INVENTORY_URL = os.getenv("INVENTORY_URL", "http://inventory:8080")
 KEYSPACE = "ecom_order"
-PAYMENT_URL = os.getenv("PAYMENT_URL", "http://payment:8080")
-CATALOG_URL = os.getenv("CATALOG_URL", "http://catalog:8080")
-_product_info: dict[str, tuple[float, dict]] = {}  # product id -> (time, {name, category}), a short in-process cache for the staff lists
 REFUND_WINDOW_HOURS = int(os.getenv("REFUND_WINDOW_HOURS", "24"))  # a delivered order can be refunded this long after delivery
 NON_REFUNDABLE = {p.strip() for p in os.getenv("NON_REFUNDABLE_PRODUCTS", "").split(",") if p.strip()}  # for example hygiene items
 
@@ -106,14 +108,19 @@ def my_orders(c: dict = Depends(place_scope)) -> list[dict]:
 
 def _abandon_unpaid(customer_id: str) -> None:
     with postgres_connection() as db:
-        old = [r[0] for r in db.execute("select id from orders where customer_id = %s and status = 'created'", (customer_id,)).fetchall()]
+        old = [r[0] for r in db.execute("select id from orders where customer_id = %s and status in ('created', 'pending')", (customer_id,)).fetchall()]
     for oid in old:
         _set_status(oid, "abandoned")
         _event(oid, "abandoned", {"reason": "new checkout"})
-        try:
-            httpx.post(f"{INVENTORY_URL}/internal/release/{oid}", timeout=10)
-        except httpx.HTTPError:
-            log.warning("stock release failed for order %s", oid, exc_info=True)
+        _release_stock(oid, "order.abandoned")
+
+
+def _release_stock(order_id: int, event_type: str) -> None:
+    """Tell inventory (Kafka) to give the stock of this order back. A failure is only logged: the order itself is already finished."""
+    try:
+        publish_event(ORDER_TOPIC, event_type, {"order_id": order_id}, key=order_id)
+    except Exception:
+        log.warning("stock release for order %s not sent", order_id, exc_info=True)
 
 
 class PlaceOrder(BaseModel):
@@ -158,37 +165,25 @@ def place_order(body: PlaceOrder, c: dict = Depends(place_scope)) -> dict:
             )
         db.commit()
 
-    try:
-        r = httpx.post(f"{INVENTORY_URL}/internal/reserve", json={"order_id": order_id, "items": [{"product_id": i["product_id"], "quantity": i["quantity"]} for i in items]}, timeout=10)
-    except httpx.HTTPError as exc:
+    try:  # inventory reserves the stock and answers on Kafka; until then the order is pending
+        publish_event(ORDER_TOPIC, "order.created", {"order_id": order_id, "customer_id": c["sub"], "total_cents": total, "currency": "usd", "items": items}, key=order_id)
+    except Exception as exc:
         _set_status(order_id, "rejected")
-        log.warning("inventory unreachable: %s", exc)
-        raise HTTPException(status_code=502, detail="inventory unavailable")
-    if r.status_code == 409:
-        _set_status(order_id, "rejected")
-        _event(order_id, "rejected", {"reason": r.json().get("detail")})
-        raise HTTPException(status_code=409, detail=r.json().get("detail", "not enough stock"))
-    r.raise_for_status()
-
-    _set_status(order_id, "created")
-    _event(order_id, "created", {"total_cents": total, "subtotal_cents": price["subtotal_cents"], "discount_cents": price["discount_cents"], "coupon": price["coupon"]})
-    publish("order.created", {"order_id": order_id, "customer_id": c["sub"], "total_cents": total, "currency": "usd", "items": items})
+        _event(order_id, "rejected", {"reason": "the order could not be started"})
+        log.warning("order.created not sent: %s", exc)
+        raise HTTPException(status_code=502, detail="the order could not be started, try again")
     with postgres_connection() as db:
         return _order(db, order_id)
 
 
 def _product(pid: str) -> dict:
-    """Name and category of a product for the staff lists. A catalog that cannot be reached only leaves them empty."""
-    hit = _product_info.get(pid)
-    if hit and time.time() - hit[0] < 300:
-        return hit[1]
+    """Name and category of a product for the staff lists, from the copy the cart service keeps in Redis (catalog events on Kafka)."""
     try:
-        r = httpx.get(f"{CATALOG_URL}/api/catalog/products/{pid}", timeout=3)
-        info = {"name": r.json().get("name"), "category": r.json().get("category")} if r.status_code == 200 else {"name": None, "category": None}
+        raw = shared_redis().get(f"product:{pid}")
+        d = json.loads(raw) if raw else {}
     except Exception:
-        return {"name": None, "category": None}
-    _product_info[pid] = (time.time(), info)
-    return info
+        d = {}
+    return {"name": d.get("name"), "category": d.get("category")}
 
 
 def _with_names(o: dict) -> dict:
@@ -363,24 +358,28 @@ def change_refund(order_id: int, refund_id: str, body: RefundStatus, _: dict = D
     comment = (body.comment or "").strip()
     if body.status in NEEDS_REASON and len(comment) < 3:
         raise HTTPException(status_code=400, detail="type a reason for the customer")
-    if body.status == "refunded":  # the money goes back to the card through Stripe (payment service)
-        try:
-            resp = httpx.post(f"{PAYMENT_URL}/internal/refund", json={"order_id": order_id, "amount_cents": r["amount_cents"], "refund_id": r["id"]}, timeout=30)
-        except httpx.HTTPError as exc:
-            log.warning("payment unreachable: %s", exc)
-            raise HTTPException(status_code=502, detail="payment service unavailable")
-        if resp.status_code >= 400:
-            raise HTTPException(status_code=502, detail="Stripe refund failed: " + str(resp.json().get("detail", resp.status_code)))
     now = datetime.now(timezone.utc).isoformat()
-    r["status"] = body.status
-    r["history"].append({"status": body.status, "at": now, **({"comment": comment} if comment else {})})
+    new = "refunding" if body.status == "refunded" else body.status  # the money goes back to the card through Stripe: payment answers on Kafka, then it is refunded
+    r["status"] = new
+    r["history"].append({"status": new, "at": now, **({"comment": comment} if comment else {})})
+    r.pop("error", None)
     if comment:
         r["comment"] = comment
     if body.status == "returning":
         r["tracking"] = [{"status": RETURN_FLOW[0], "at": now}]  # the item goes back to the customer; the scheduler moves it on
-    _save_refunds(order_id, refunds)
-    _event(order_id, "refund_" + body.status, {"refund_id": r["id"], "amount_cents": r["amount_cents"]})
-    publish("order.refund", {"order_id": order_id, "customer_id": o["customer_id"], "refund_id": r["id"], "status": body.status, "amount_cents": r["amount_cents"]})
+    _save_refunds(order_id, refunds)  # saved before the event goes out: payment may answer within a second
+    if new == "refunding":
+        try:
+            publish_event(ORDER_TOPIC, "refund.requested", {"order_id": order_id, "refund_id": r["id"], "amount_cents": r["amount_cents"]}, key=order_id)
+        except Exception as exc:
+            log.warning("refund.requested not sent: %s", exc)
+            r["status"] = "received"
+            r["history"].pop()
+            _save_refunds(order_id, refunds)
+            raise HTTPException(status_code=502, detail="the refund could not be started, try again")
+    _event(order_id, "refund_" + new, {"refund_id": r["id"], "amount_cents": r["amount_cents"]})
+    if new != "refunding":
+        publish("order.refund", {"order_id": order_id, "customer_id": o["customer_id"], "refund_id": r["id"], "status": new, "amount_cents": r["amount_cents"]})
     return {"order_id": order_id, "refund": r}
 
 
@@ -421,10 +420,7 @@ def change_status(order_id: int, body: StatusChange, _: dict = Depends(staff_sco
             db.commit()
     _event(order_id, body.status, {"by": "staff", "reason": reason} if reason else {"by": "staff"})
     if body.status == "cancelled":
-        try:
-            httpx.post(f"{INVENTORY_URL}/internal/release/{order_id}", timeout=10)
-        except httpx.HTTPError:
-            log.warning("stock release failed for order %s", order_id, exc_info=True)
+        _release_stock(order_id, "order.cancelled")
     publish("order.status", {"order_id": order_id, "customer_id": o["customer_id"], "status": body.status})
     return {"id": order_id, "status": body.status}
 
@@ -440,9 +436,32 @@ def _set_status(order_id: int, status: str) -> None:
 
 # ---- events from the other services ----
 
-def _on_event(key: str, body: dict) -> None:
+def _find_refund(o: dict, refund_id: str) -> dict | None:
+    return next((x for x in o["refunds"] if x["id"] == refund_id), None)
+
+
+def _on_kafka_event(event_type: str, body: dict) -> None:
     order_id = int(body["order_id"])
-    if key == "payment.succeeded":
+    if event_type == "inventory.reserved":
+        with postgres_connection() as db:
+            cur = db.execute("update orders set status = 'created', updated_at = now() where id = %s and status = 'pending'", (order_id,))
+            db.commit()
+            changed = cur.rowcount
+            o = _order(db, order_id)
+        if changed and o:
+            _event(order_id, "created", {"total_cents": o["total_cents"], "subtotal_cents": o.get("subtotal_cents"), "discount_cents": o.get("discount_cents"), "coupon": o.get("coupon_code")})
+            publish_event(ORDER_TOPIC, "order.confirmed", {"order_id": order_id, "customer_id": o["customer_id"], "total_cents": o["total_cents"], "currency": "usd"}, key=order_id)
+        elif o and o["status"] in ("abandoned", "cancelled", "rejected"):
+            _release_stock(order_id, "order.abandoned")  # the customer started another checkout while this one waited: give the stock back
+    elif event_type == "inventory.rejected":
+        reason = str(body.get("reason") or "not enough stock")
+        with postgres_connection() as db:
+            cur = db.execute("update orders set status = 'rejected', cancel_reason = %s, updated_at = now() where id = %s and status = 'pending'", (reason, order_id))
+            db.commit()
+            changed = cur.rowcount
+        if changed:
+            _event(order_id, "rejected", {"reason": reason})
+    elif event_type == "payment.succeeded":
         with postgres_connection() as db:
             cur = db.execute("update orders set status = 'paid', updated_at = now() where id = %s and status = 'created'", (order_id,))
             db.commit()
@@ -452,9 +471,31 @@ def _on_event(key: str, body: dict) -> None:
             _event(order_id, "paid", {"amount_cents": body.get("amount_cents")})
             shared_redis().delete(f"cart:{o['customer_id']}", f"cart:{o['customer_id']}:coupon")  # paid: now the cart is empty
             publish("order.paid", {"order_id": order_id, "customer_id": o["customer_id"], "total_cents": o["total_cents"]})
-    elif key == "payment.failed":
+    elif event_type == "payment.failed":
         _event(order_id, "payment_failed", {})
-    elif key == "delivery.updated" and body.get("status") in DELIVERY_TO_ORDER:
+    elif event_type in ("refund.completed", "refund.failed"):
+        with postgres_connection() as db:
+            o = _order(db, order_id)
+        r = _find_refund(o, str(body.get("refund_id"))) if o else None
+        if not r or r["status"] != "refunding":
+            return  # already handled, or not ours
+        now = datetime.now(timezone.utc).isoformat()
+        if event_type == "refund.completed":
+            r["status"] = "refunded"
+            r["history"].append({"status": "refunded", "at": now})
+            _save_refunds(order_id, o["refunds"])
+            _event(order_id, "refund_refunded", {"refund_id": r["id"], "amount_cents": r["amount_cents"]})
+            publish("order.refund", {"order_id": order_id, "customer_id": o["customer_id"], "refund_id": r["id"], "status": "refunded", "amount_cents": r["amount_cents"]})
+        else:
+            r["status"] = "received"  # staff can try again
+            r["error"] = str(body.get("reason") or "the refund failed")
+            _save_refunds(order_id, o["refunds"])
+            _event(order_id, "refund_failed", {"refund_id": r["id"], "reason": r["error"]})
+
+
+def _on_event(key: str, body: dict) -> None:
+    order_id = int(body["order_id"])
+    if key == "delivery.updated" and body.get("status") in DELIVERY_TO_ORDER:
         # the order follows the delivery by itself: awaiting pickup = packed, picked up / out for delivery = shipped, delivered = delivered.
         # It only moves forward, so a late or repeated message never undoes a later status (or a cancelled order).
         new = DELIVERY_TO_ORDER[body["status"]]
@@ -469,7 +510,8 @@ def _on_event(key: str, body: dict) -> None:
 
 
 def _start() -> None:
-    start_consumer("order.q", ["payment.*", "delivery.updated"], _on_event)
+    start_consumer("order.q", ["delivery.updated"], _on_event)
+    start_event_consumer("order", "events", [INVENTORY_TOPIC, PAYMENT_TOPIC], _on_kafka_event)
 
 
 app.add_event_handler("startup", _start)

@@ -1,9 +1,10 @@
 """Payments with Stripe (test mode).
 
-  order.created (event)  -> a payment row for the order, amount taken from the event (never from the browser)
+  order.confirmed (Kafka, ecom.order.events)  -> a payment row for the order (stock is reserved), amount taken from the event (never from the browser)
+  refund.requested (Kafka)  -> Stripe refund on the order's payment; answers refund.completed or refund.failed (ecom.payment.events)
   POST /api/payment/{order_id}/intent  -> Stripe PaymentIntent, returns the client secret for Stripe.js
   POST /webhooks/stripe  -> Stripe tells us the result; the signature is checked with the webhook secret
-  payment.succeeded / payment.failed (events) -> order and notification services
+  payment.succeeded / payment.failed (Kafka, ecom.payment.events) -> order and notification services
 
 The Stripe keys are in the Secrets Manager secret STRIPE_SECRET_NAME (secret_key, publishable_key, webhook_secret).
 While they still hold the placeholder the Stripe calls answer 503.
@@ -12,12 +13,11 @@ import logging
 import os
 
 from fastapi import Depends, HTTPException, Request
-from pydantic import BaseModel, Field
 
 from ecom_common import create_app
 from ecom_common.auth import customer
 from ecom_common.datastores import postgres_connection
-from ecom_common.events import publish, start_consumer
+from ecom_common.kafka_events import ORDER_TOPIC, PAYMENT_TOPIC, publish_event, start_event_consumer
 from ecom_common.secrets import get_json_secret
 
 log = logging.getLogger("payment")
@@ -99,26 +99,20 @@ def pay_with_test_card(order_id: int, c: dict = Depends(who)) -> dict:
     return {"order_id": order_id, "stripe_status": intent["status"]}
 
 
-class RefundCall(BaseModel):
-    order_id: int
-    amount_cents: int = Field(gt=0)
-    refund_id: str
-
-
-@app.post("/internal/refund", include_in_schema=False)
-def refund_payment(body: RefundCall) -> dict:
-    """Called by the order service when staff mark a refund as refunded (not exposed through API Gateway): a Stripe refund on the order's payment."""
-    p = _payment(body.order_id)
+def _refund(order_id: int, amount_cents: int, refund_id: str) -> str | None:
+    """A Stripe refund on the order's payment. Returns None when done, or the reason it failed."""
+    p = _payment(order_id)
     if not p or not p["stripe_payment_id"]:
-        raise HTTPException(status_code=404, detail="no payment for this order")
-    stripe, _ = _stripe()
+        return "no payment for this order"
     try:
-        r = stripe.Refund.create(payment_intent=p["stripe_payment_id"], amount=body.amount_cents,
-                                 metadata={"order_id": str(body.order_id), "refund_id": body.refund_id}, idempotency_key=f"refund-{body.order_id}-{body.refund_id}-{body.amount_cents}-{p['stripe_payment_id']}")
-    except Exception as exc:  # StripeError (the class moved between stripe versions)
-        log.warning("stripe refund failed for order %s: %s", body.order_id, exc)
-        raise HTTPException(status_code=502, detail=getattr(exc, "user_message", None) or str(exc))
-    return {"stripe_refund_id": r["id"], "status": r["status"]}
+        stripe, _ = _stripe()
+        stripe.Refund.create(payment_intent=p["stripe_payment_id"], amount=amount_cents,
+                             metadata={"order_id": str(order_id), "refund_id": refund_id},
+                             idempotency_key=f"refund-{order_id}-{refund_id}-{amount_cents}-{p['stripe_payment_id']}")
+    except Exception as exc:  # HTTPException while the keys are placeholders, or a StripeError (the class moved between stripe versions)
+        log.warning("stripe refund failed for order %s: %s", order_id, exc)
+        return getattr(exc, "user_message", None) or getattr(exc, "detail", None) or str(exc)
+    return None
 
 
 @app.post("/webhooks/stripe", include_in_schema=False)
@@ -153,9 +147,9 @@ async def stripe_webhook(request: Request) -> dict:
             )
             db.commit()
         p = _payment(order_id)
-        publish("payment.succeeded" if ok else "payment.failed", {
+        publish_event(PAYMENT_TOPIC, "payment.succeeded" if ok else "payment.failed", {
             "order_id": order_id, "customer_id": p["customer_id"] if p else None, "amount_cents": obj.get("amount"),
-        })
+        }, key=order_id)
 
     # The event is recorded only after it was processed: when the work above fails, the 500 makes Stripe send the event again
     with postgres_connection() as db:
@@ -164,13 +158,18 @@ async def stripe_webhook(request: Request) -> dict:
     return {"received": True}
 
 
-def _on_order_created(key: str, body: dict) -> None:
-    with postgres_connection() as db:
-        db.execute(
-            "insert into payments (order_id, customer_id, amount_cents, currency) values (%s, %s, %s, %s) on conflict (order_id) do nothing",
-            (body["order_id"], body["customer_id"], body["total_cents"], body.get("currency", "usd")),
-        )
-        db.commit()
+def _on_order_event(event_type: str, body: dict) -> None:
+    if event_type == "order.confirmed":
+        with postgres_connection() as db:
+            db.execute(
+                "insert into payments (order_id, customer_id, amount_cents, currency) values (%s, %s, %s, %s) on conflict (order_id) do nothing",
+                (body["order_id"], body["customer_id"], body["total_cents"], body.get("currency", "usd")),
+            )
+            db.commit()
+    elif event_type == "refund.requested":
+        reason = _refund(int(body["order_id"]), int(body["amount_cents"]), str(body["refund_id"]))
+        publish_event(PAYMENT_TOPIC, "refund.failed" if reason else "refund.completed",
+                      {"order_id": body["order_id"], "refund_id": body["refund_id"], **({"reason": str(reason)[:200]} if reason else {})}, key=body["order_id"])
 
 
-app.add_event_handler("startup", lambda: start_consumer("payment.q", ["order.created"], _on_order_created))
+app.add_event_handler("startup", lambda: start_event_consumer("payment", "orders", [ORDER_TOPIC], _on_order_event))

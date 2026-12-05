@@ -12,6 +12,9 @@ service:
 
 env: {}                 # plain environment variables
 
+kafka:
+  secretName: ""        # secret with user.crt, user.key and ca.crt (the service's Kafka client certificate), mounted at /etc/kafka-tls; empty = no Kafka
+
 resources:
   requests: { cpu: 100m, memory: 128Mi }
   limits: { memory: 256Mi }

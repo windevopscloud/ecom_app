@@ -542,7 +542,11 @@ function qtyControlFor(i) {  // like qtyControl, but the whole cart page is draw
 
 async function payView(orderId) {
   try { await products(); } catch (e) { /* names fall back to the product id */ }
-  const o = await api("GET", "/api/order/" + orderId);
+  let o = await api("GET", "/api/order/" + orderId);
+  // a new order is pending until inventory has reserved the stock (a few seconds), then it is created
+  for (let i = 0; i < 20 && o.status === "pending"; i++) { await sleep(1000); o = await api("GET", "/api/order/" + orderId); }
+  if (o.status === "rejected") return h("div", { class: "card" }, h("h3", {}, "We could not place this order"), h("p", {}, o.cancel_reason || "Not enough stock."), link("/cart", {}, "Back to cart"));
+  if (o.status === "pending") return h("div", { class: "card" }, h("p", {}, "We are still checking the stock for this order. Reload the page in a moment."), link("/cart", {}, "Back to cart"));
   if (["paid", "packed", "shipped", "delivered"].includes(o.status)) { go("/order/" + orderId); return null; }
   if (o.status !== "created") return h("div", { class: "card" }, h("p", {}, "Order #" + (o.number || orderId) + " is " + nice(o.status) + " and cannot be paid."), link("/cart", {}, "Back to cart"));
   const name = h("input", { placeholder: "Name on card", autocomplete: "cc-name" });
@@ -554,7 +558,7 @@ async function payView(orderId) {
     h("p", { class: "muted small" }, "Test mode: card 4242 4242 4242 4242, any future date, any CVC."),
     h("label", {}, "Name on card"), name, h("label", {}, "Card number, expiry and CVC"), cardBox, pay, result);
   let card = null;
-  // the payment record is created from the order.created event, so the first tries can be a moment early
+  // the payment record is created from the order.confirmed event, so the first tries can be a moment early
   (async () => {
     try {
       let intent = null;
@@ -593,7 +597,7 @@ async function orderView(orderId) {
     const reached = new Set((delivery ? delivery.events : []).map((e) => e.status));
     const last = Math.max(...FLOW.map((x, i) => (reached.has(x) ? i : -1)));
     const EVENT_TEXT = { created: "Order placed", paid: "Payment received", packed: "Packed", shipped: "Shipped", delivered: "Delivered", cancelled: "Cancelled", payment_failed: "Payment failed", rejected: "Rejected",
-      refund_requested: "Refund requested", refund_approved: "Refund request approved", refund_received: "Refund items received", refund_refunded: "Refund paid to your card", refund_rejected: "Refund request rejected", refund_returning: "Refund items returning", refund_returned: "Refund items returned" };
+      refund_requested: "Refund requested", refund_approved: "Refund request approved", refund_received: "Refund item received", refund_refunded: "Refund paid to your card", refund_rejected: "Refund request rejected", refund_returning: "Refund item returning", refund_returned: "Refund item returned" };
     box.replaceChildren(
       ...(fresh ? [h("div", { class: "msg ok" }, "Payment received. Thank you! Your order is confirmed.")] : []),
       h("div", { class: "row between" }, h("h2", { style: "margin:0" }, "Order #" + (o.number || o.id)), h("span", { class: tagClass(o.status) }, nice(o.status))),

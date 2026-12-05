@@ -1,14 +1,19 @@
-"""Stock levels (PostgreSQL). Staff manage stock through /api/inventory; the order service reserves stock through /internal/*,
-which is not routed from outside the cluster."""
+"""Stock levels (PostgreSQL). Staff manage stock through /api/inventory. Stock is reserved and released through Kafka events:
+
+  consumes  order.created                    (ecom.order.events)      reserve the items, all or none
+            order.cancelled, order.abandoned                          give the reserved stock back
+  publishes inventory.reserved / inventory.rejected (ecom.inventory.events)  the answer the order service waits for
+"""
 import logging
 import os
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends
 from pydantic import BaseModel, Field
 
 from ecom_common import create_app
 from ecom_common.auth import staff
 from ecom_common.datastores import postgres_connection
+from ecom_common.kafka_events import INVENTORY_TOPIC, ORDER_TOPIC, publish_event, start_event_consumer
 
 log = logging.getLogger("inventory")
 app = create_app("inventory")
@@ -39,16 +44,6 @@ class Stock(BaseModel):
     quantity: int = Field(ge=0)
 
 
-class ReserveItem(BaseModel):
-    product_id: str
-    quantity: int = Field(gt=0)
-
-
-class Reserve(BaseModel):
-    order_id: int
-    items: list[ReserveItem]
-
-
 @app.get("/api/inventory")
 def root() -> dict:
     return {"service": "inventory", "status": "ok"}
@@ -76,36 +71,50 @@ def set_stock(product_id: str, body: Stock, _: dict = Depends(who)) -> dict:
     return {"product_id": product_id, "quantity": body.quantity}
 
 
-@app.post("/internal/reserve", include_in_schema=False)
-def reserve(body: Reserve) -> dict:
-    """All items or none: one transaction."""
+def _reserve(order_id: int, items: list[dict]) -> str | None:
+    """All items or none: one transaction. Returns None when reserved, or the reason. Safe to run twice for the same order."""
     with postgres_connection() as c:
-        for it in body.items:
+        if c.execute("select 1 from stock_movements where order_id = %s and reason = 'reserve' limit 1", (order_id,)).fetchone():
+            return None  # this order was reserved already (the event came again)
+        for it in items:
             cur = c.execute(
                 "update stock set reserved = reserved + %s, updated_at = now() where product_id = %s and quantity - reserved >= %s",
-                (it.quantity, it.product_id, it.quantity),
+                (it["quantity"], it["product_id"], it["quantity"]),
             )
             if cur.rowcount != 1:
                 c.rollback()
-                raise HTTPException(status_code=409, detail=f"not enough stock for {it.product_id}")
+                return f"not enough stock for {it['product_id']}"
             c.execute(
                 "insert into stock_movements (product_id, change, reason, order_id) values (%s, %s, 'reserve', %s)",
-                (it.product_id, -it.quantity, body.order_id),
+                (it["product_id"], -it["quantity"], order_id),
             )
         c.commit()
-    return {"reserved": True}
+    return None
 
 
-@app.post("/internal/release/{order_id}", include_in_schema=False)
-def release(order_id: int) -> dict:
-    """Give back the stock reserved for an order (cancelled or rejected). Safe to call twice."""
+def _release(order_id: int) -> None:
+    """Give back the stock reserved for an order (cancelled or abandoned). Safe to run twice."""
     with postgres_connection() as c:
         rows = c.execute("select product_id, -change from stock_movements where order_id = %s and reason = 'reserve'", (order_id,)).fetchall()
         done = c.execute("select 1 from stock_movements where order_id = %s and reason = 'release' limit 1", (order_id,)).fetchone()
         if done:
-            return {"released": False}
+            return
         for pid, qty in rows:
             c.execute("update stock set reserved = greatest(reserved - %s, 0), updated_at = now() where product_id = %s", (qty, pid))
             c.execute("insert into stock_movements (product_id, change, reason, order_id) values (%s, %s, 'release', %s)", (pid, qty, order_id))
         c.commit()
-    return {"released": True, "items": len(rows)}
+
+
+def _on_order_event(event_type: str, data: dict) -> None:
+    order_id = int(data["order_id"])
+    if event_type == "order.created":
+        reason = _reserve(order_id, data["items"])
+        if reason:
+            publish_event(INVENTORY_TOPIC, "inventory.rejected", {"order_id": order_id, "reason": reason}, key=order_id)
+        else:
+            publish_event(INVENTORY_TOPIC, "inventory.reserved", {"order_id": order_id}, key=order_id)
+    elif event_type in ("order.cancelled", "order.abandoned"):
+        _release(order_id)
+
+
+app.add_event_handler("startup", lambda: start_event_consumer("inventory", "orders", [ORDER_TOPIC], _on_order_event))

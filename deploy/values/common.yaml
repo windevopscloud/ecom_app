@@ -4,6 +4,8 @@ env:
   LOG_LEVEL: INFO
   # traces go to Tempo (OTLP over HTTP); remove the line to switch tracing off
   OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo.observability.svc:4318
+  # Kafka (Strimzi, TLS): bootstrap address; each service's certificate is mounted from the secret kafka-<service> (deploy workflow)
+  KAFKA_BOOTSTRAP: ecom-kafka-kafka-bootstrap.kafka.svc:9093
   # the browser UIs call the APIs from their own host: admin-ecom (staff API) and ecom (customer API). Comma separated
   CORS_ALLOW_ORIGIN: https://admin-ecom.windevopscloud.com,https://ecom.windevopscloud.com
   # prices, shared by the catalog (quote), cart and order services: flat shipping, free shipping from this subtotal, tax on the discounted subtotal, coupons

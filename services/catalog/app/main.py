@@ -9,6 +9,8 @@
 import json
 import logging
 import os
+import threading
+import time
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -17,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from ecom_common import create_app, pricing
 from ecom_common.datastores import shared_redis
+from ecom_common.kafka_events import CATALOG_TOPIC, publish_event
 
 from app.mongo import products, to_api
 
@@ -24,6 +27,23 @@ log = logging.getLogger("catalog")
 app = create_app("catalog")
 
 CACHE_SECONDS = 60
+
+
+def _publish_products() -> None:
+    """Tell the other services about the products over Kafka (ecom.catalog.events, one message per product, compacted). The cart service keeps
+    a copy of name, category and price, so it does not call the catalog. Sent at start-up, and again after a retry when Kafka is not ready yet."""
+    for attempt in range(1, 31):
+        try:
+            for d in products().find({}):
+                publish_event(CATALOG_TOPIC, "product.upserted", to_api(d), key=d["_id"])
+            log.info("products published to Kafka")
+            return
+        except Exception as exc:
+            log.warning("product publish attempt %s failed (%s: %s)", attempt, type(exc).__name__, exc)
+            time.sleep(10)
+
+
+app.add_event_handler("startup", lambda: threading.Thread(target=_publish_products, name="publish-products", daemon=True).start())
 
 
 def _cache_get(key: str):

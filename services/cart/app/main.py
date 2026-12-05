@@ -1,24 +1,22 @@
 """Shopping cart per customer, kept in Redis (hash cart:<customer id>, field = product id, value = JSON with name, price and quantity;
-string cart:<customer id>:coupon = coupon code). The price is read from the catalog service when an item is added, never taken from the
-client. The cart view carries the price breakdown (subtotal, coupon discount, shipping, tax, total) from ecom_common.pricing."""
+string cart:<customer id>:coupon = coupon code). The price comes from the copy of the product that the catalog publishes on Kafka (kept in Redis as product:<id>),
+never from the client. The cart view carries the price breakdown (subtotal, coupon discount, shipping, tax, total) from ecom_common.pricing."""
 import json
 import logging
-import os
 import uuid
 from typing import Literal
 
-import httpx
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ecom_common import create_app, pricing
 from ecom_common.auth import customer
 from ecom_common.datastores import shared_redis
+from ecom_common.kafka_events import CATALOG_TOPIC, start_event_consumer
 
 log = logging.getLogger("cart")
 app = create_app("cart")
 
-CATALOG_URL = os.getenv("CATALOG_URL", "http://catalog:8080")
 CART_TTL_SECONDS = 7 * 24 * 3600
 who = customer("ext-api/cart.write")
 
@@ -69,16 +67,13 @@ def get_cart(c: dict = Depends(who)) -> dict:
 @app.put("/api/cart/items")
 def put_item(item: Item, c: dict = Depends(who)) -> dict:
     """Set the quantity of a product (adds it when it is not in the cart yet)."""
-    try:
-        r = httpx.get(f"{CATALOG_URL}/api/catalog/products/{item.product_id}", timeout=5)
-    except httpx.HTTPError as exc:
-        log.warning("catalog unreachable: %s", exc)
-        raise HTTPException(status_code=502, detail="catalog unavailable")
-    if r.status_code == 404:
-        raise HTTPException(status_code=404, detail="product not found")
-    r.raise_for_status()
-    p = r.json()
     redis = shared_redis()
+    raw = redis.get(f"product:{item.product_id}")  # the copy the cart keeps from the catalog events (Kafka)
+    if not raw:
+        if not redis.scard("product:ids"):
+            raise HTTPException(status_code=503, detail="products are still loading, try again in a moment")
+        raise HTTPException(status_code=404, detail="product not found")
+    p = json.loads(raw)
     redis.hset(_key(c), item.product_id, json.dumps({"name": p["name"], "price_cents": p["price_cents"], "quantity": item.quantity}))
     redis.expire(_key(c), CART_TTL_SECONDS)
     redis.expire(_coupon_key(c), CART_TTL_SECONDS)
@@ -217,3 +212,13 @@ def delete_address(address_id: str, c: dict = Depends(who)) -> dict:
         rest = sorted(json.loads(v)["id"] for v in redis.hvals(_addr_key(c)))
         redis.set(_addr_default_key(c), rest[0]) if rest else redis.delete(_addr_default_key(c))
     return _addresses(c)
+
+
+def _on_catalog_event(event_type: str, data: dict) -> None:
+    if event_type == "product.upserted":
+        redis = shared_redis()
+        redis.set(f"product:{data['id']}", json.dumps({"name": data["name"], "category": data.get("category"), "price_cents": data["price_cents"]}))
+        redis.sadd("product:ids", data["id"])
+
+
+app.add_event_handler("startup", lambda: start_event_consumer("cart", "products", [CATALOG_TOPIC], _on_catalog_event))

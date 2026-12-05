@@ -39,22 +39,23 @@ Runner needs: Docker, AWS CLI, kubectl, helm, and access to the EKS cluster
 (check with `aws eks update-kubeconfig --name ecom-eks-cluster --region us-east-1 && kubectl get ns`).
 
 ## What the services do
-| Service | API (all under `/api/<name>`) | Stores | Events (RabbitMQ exchange `ecom.events`) |
+| Service | API (all under `/api/<name>`) | Stores | Events (Kafka topics `ecom.*.events` for the order flow; RabbitMQ exchange `ecom.events` for status updates and notifications) |
 |---|---|---|---|
-| catalog | products, categories (public read) | MongoDB, Redis cache | |
-| cart | the customer's cart | Redis | |
-| order | place order from the cart, my orders, staff: all orders and status | PostgreSQL, Cassandra history | publishes `order.created`, `order.paid`, `order.status`; consumes `payment.*`, `delivery.updated` |
-| payment | Stripe PaymentIntent, `POST /webhooks/stripe` (signature checked) | PostgreSQL | consumes `order.created`; publishes `payment.succeeded`, `payment.failed` |
-| inventory | staff: stock levels; internal reserve/release | PostgreSQL | |
-| delivery | customer timeline, staff status | Cassandra | consumes `order.paid`; publishes `delivery.updated` |
+| catalog | products, categories (public read) | MongoDB, Redis cache | Kafka: publishes `product.upserted` at start-up |
+| cart | the customer's cart | Redis | Kafka: consumes `product.upserted` (keeps a copy of name, category and price in Redis) |
+| order | place order from the cart, my orders, staff: all orders and status | PostgreSQL, Cassandra history | Kafka: publishes `order.created`, `order.confirmed`, `order.cancelled`, `order.abandoned`, `refund.requested`; consumes `inventory.reserved/rejected`, `payment.succeeded/failed`, `refund.completed/failed`. RabbitMQ: publishes `order.paid`, `order.status`, `order.refund`; consumes `delivery.updated` |
+| payment | Stripe PaymentIntent, `POST /webhooks/stripe` (signature checked) | PostgreSQL | Kafka: consumes `order.confirmed`, `refund.requested`; publishes `payment.succeeded`, `payment.failed`, `refund.completed`, `refund.failed` |
+| inventory | staff: stock levels | PostgreSQL | Kafka: consumes `order.created`, `order.cancelled`, `order.abandoned`; publishes `inventory.reserved`, `inventory.rejected` |
+| delivery | customer timeline, staff status | Cassandra | RabbitMQ: consumes `order.paid`, `order.status`; publishes `delivery.updated` |
 | driver | staff: driver locations | Cassandra | |
-| notification | staff: history, send; logs one line per event (no real email yet) | MongoDB templates, Cassandra log | consumes order, payment and delivery events |
+| notification | staff: history, send; logs one line per event (no real email yet) | MongoDB templates, Cassandra log | Kafka: `order.confirmed`, `payment.failed`; RabbitMQ: `order.paid`, `order.status`, `delivery.updated` |
 | backoffice | staff tickets (complaints, returns, payment issues) and the admin UI at `/ui` | MongoDB | |
 
 Who may call what: API Gateway checks the Cognito token and scope; the service reads the claims (`ecom_common.auth`) to find the customer (`sub`)
-and to tell customer scopes (`ext-api/...`) from staff scopes (`int-api/...`). `/internal/*` (stock reserve) is not routed from outside.
+and to tell customer scopes (`ext-api/...`) from staff scopes (`int-api/...`). Services do not call each other over HTTP: they use the events above.
+Kafka clients use TLS with a certificate per service: the deploy workflow copies it from the Strimzi KafkaUser secret (namespace `kafka`) into the secret `kafka-<service>`, mounted at `/etc/kafka-tls`.
 
-Flow: cart -> `POST /api/order` (stock reserved, `order.created`) -> payment row -> `POST /api/payment/<order>/intent` (Stripe) -> webhook
+Flow: cart -> `POST /api/order` (order `pending`, `order.created`) -> inventory reserves the stock (`inventory.reserved`) -> order `created`, `order.confirmed` -> payment row -> `POST /api/payment/<order>/intent` (Stripe) -> webhook
 `payment_intent.succeeded` -> `payment.succeeded` -> order is `paid`, `order.paid` -> delivery starts -> staff update the delivery -> order `delivered`.
 For a test without a browser: `POST /api/payment/<order>/pay-test` pays with Stripe's test card (only with test keys and `STRIPE_TEST_CONFIRM=true`).
 

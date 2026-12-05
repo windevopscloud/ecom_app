@@ -20,6 +20,7 @@ env:
   CLUSTER_NAME: ecom-eks-cluster
   NAMESPACE: ecom
   ALL_SERVICES: "catalog cart order payment inventory delivery driver notification backoffice"
+  KAFKA_SERVICES: "catalog cart order payment inventory notification"  # services with a Kafka client certificate (KafkaUser of the same name)
 
 jobs:
   deploy:
@@ -78,6 +79,18 @@ jobs:
               if [ -z "$CLIENT_ID" ] || [ "$CLIENT_ID" = "None" ]; then echo "WARNING: customers web client id not found in SSM, the storefront sign-in will not work"; fi
               EXTRA+=(--set-string "env.COGNITO_CLIENT_ID=${CLIENT_ID}")
             fi
+            KAFKA_ARGS=()
+            if echo " $KAFKA_SERVICES " | grep -q " $S "; then
+              # the Strimzi KafkaUser secret (kafka namespace) holds the service's client certificate; copy it, with the cluster CA, into the ecom namespace
+              CRT=$(kubectl -n kafka get secret "$S" -o jsonpath='{.data.user\.crt}' 2>/dev/null || true)
+              KEY=$(kubectl -n kafka get secret "$S" -o jsonpath='{.data.user\.key}' 2>/dev/null || true)
+              CA=$(kubectl -n kafka get secret ecom-kafka-cluster-ca-cert -o jsonpath='{.data.ca\.crt}' 2>/dev/null || true)
+              if [ -z "$CRT" ] || [ -z "$KEY" ] || [ -z "$CA" ]; then
+                echo "ERROR: no Kafka certificate for '$S' (secret $S or ecom-kafka-cluster-ca-cert in namespace kafka). Is the KafkaUser '$S' in kafka_users (dev.tfvars) and applied?"; exit 1
+              fi
+              printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: kafka-%s\ntype: Opaque\ndata:\n  user.crt: %s\n  user.key: %s\n  ca.crt: %s\n' "$S" "$CRT" "$KEY" "$CA" | kubectl -n "$NAMESPACE" apply -f -
+              KAFKA_ARGS=(--set-string "kafka.secretName=kafka-${S}")
+            fi
             helm upgrade --install "$S" charts/service \
               --namespace "$NAMESPACE" \
               -f deploy/values/common.yaml \
@@ -86,6 +99,7 @@ jobs:
               --set-string image.tag="$USE_TAG" \
               --set-string "serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::${ACCOUNT_ID}:role/${CLUSTER_NAME}-${S}" \
               "${EXTRA[@]}" \
+              "${KAFKA_ARGS[@]}" \
               --atomic --cleanup-on-fail --timeout 5m
           done
           kubectl -n "$NAMESPACE" get pods,hpa

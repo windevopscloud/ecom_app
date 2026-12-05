@@ -2,7 +2,8 @@
 (notification_log). The subject comes from a template in MongoDB (templates collection; defaults are stored on first use).
 No email or SMS is sent yet: the status is "logged"; plugging in Amazon SES or SNS would go in send().
 
-  consumes order.created, order.paid, order.status, payment.failed, delivery.updated
+  consumes (RabbitMQ)  order.paid, order.status, delivery.updated
+           (Kafka)     order.confirmed (the "we received your order" message), payment.failed
 """
 import logging
 import os
@@ -14,6 +15,7 @@ from ecom_common import create_app
 from ecom_common.auth import staff
 from ecom_common.datastores import shared_cassandra, shared_mongo, utc_iso
 from ecom_common.events import start_consumer
+from ecom_common.kafka_events import ORDER_TOPIC, PAYMENT_TOPIC, start_event_consumer
 
 log = logging.getLogger("notification")
 app = create_app("notification")
@@ -79,7 +81,12 @@ def manual(body: Manual, _: dict = Depends(who)) -> dict:
     return {"sent": True}
 
 
-app.add_event_handler(
-    "startup",
-    lambda: start_consumer("notification.q", ["order.created", "order.paid", "order.status", "payment.failed", "delivery.updated"], _on_event),
-)
+def _on_kafka_event(event_type: str, body: dict) -> None:
+    if event_type == "order.confirmed":
+        _on_event("order.created", body)  # same text as before: we received your order
+    elif event_type == "payment.failed":
+        _on_event("payment.failed", body)
+
+
+app.add_event_handler("startup", lambda: start_consumer("notification.q", ["order.paid", "order.status", "delivery.updated"], _on_event))
+app.add_event_handler("startup", lambda: start_event_consumer("notification", "events", [ORDER_TOPIC, PAYMENT_TOPIC], _on_kafka_event))

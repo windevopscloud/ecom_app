@@ -62,9 +62,19 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.kafka.secretName }}
+            - name: kafka-tls
+              mountPath: /etc/kafka-tls
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.kafka.secretName }}
+        - name: kafka-tls
+          secret:
+            secretName: {{ .Values.kafka.secretName }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
