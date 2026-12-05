@@ -327,6 +327,8 @@ def request_refund(order_id: int, body: RefundRequest, c: dict = Depends(place_s
     wanted: dict[str, int] = {}
     for r in body.items:
         wanted[r.product_id] = wanted.get(r.product_id, 0) + r.quantity
+    if len(wanted) != 1:
+        raise HTTPException(status_code=400, detail="request a refund for one item at a time")
     items = []
     for pid, qty in wanted.items():
         line = lines.get(pid)
@@ -495,6 +497,7 @@ def _advance_returns() -> int:
                 if nxt == RETURN_FLOW[-1]:
                     r["status"] = "returned"
                     r["history"].append({"status": "returned", "at": now})
+                    _event(oid, "refund_returned", {"refund_id": r["id"], "amount_cents": r["amount_cents"]})
                 changed = True
                 moved += 1
             if changed:

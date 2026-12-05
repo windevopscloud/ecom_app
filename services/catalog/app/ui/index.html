@@ -592,7 +592,8 @@ async function orderView(orderId) {
     try { delivery = await api("GET", "/api/delivery/" + orderId); } catch (e) { /* starts when paid */ }
     const reached = new Set((delivery ? delivery.events : []).map((e) => e.status));
     const last = Math.max(...FLOW.map((x, i) => (reached.has(x) ? i : -1)));
-    const EVENT_TEXT = { created: "Order placed", paid: "Payment received", packed: "Packed", shipped: "Shipped", delivered: "Delivered", cancelled: "Cancelled", payment_failed: "Payment failed", rejected: "Rejected" };
+    const EVENT_TEXT = { created: "Order placed", paid: "Payment received", packed: "Packed", shipped: "Shipped", delivered: "Delivered", cancelled: "Cancelled", payment_failed: "Payment failed", rejected: "Rejected",
+      refund_requested: "Refund requested", refund_approved: "Refund request approved", refund_received: "Refund items received", refund_refunded: "Refund paid to your card", refund_rejected: "Refund request rejected", refund_returning: "Refund items returning", refund_returned: "Refund items returned" };
     box.replaceChildren(
       ...(fresh ? [h("div", { class: "msg ok" }, "Payment received. Thank you! Your order is confirmed.")] : []),
       h("div", { class: "row between" }, h("h2", { style: "margin:0" }, "Order #" + (o.number || o.id)), h("span", { class: tagClass(o.status) }, nice(o.status))),
@@ -610,10 +611,11 @@ async function orderView(orderId) {
               : h("p", { class: "muted" }, o.status === "created" ? "Delivery starts after payment." : "Delivery will be set up in a moment ...")),
           h("div", { class: "card" }, h("h3", {}, "Order history"),
             events.length ? h("ul", { class: "timeline" }, [...events].reverse().map((e) => h("li", {}, (EVENT_TEXT[e.type] || nice(e.type)) + "  ", h("span", { class: "muted small" }, new Date(e.at).toLocaleString())))) : h("p", { class: "muted" }, "No history yet."))),
-        h("div", {}, ...(o.address ? [h("div", { class: "card" }, h("h3", {}, "Delivering to"), addressText({ ...o.address, is_default: false }))] : []), ...refundCards(o), h("div", { class: "card" }, h("h3", {}, "Items"),
+        h("div", {}, ...(o.address ? [h("div", { class: "card" }, h("h3", {}, "Delivering to"), addressText({ ...o.address, is_default: false }))] : []), h("div", { class: "card" }, h("h3", {}, "Items"),
           itemsList(o),
           h("div", { style: "margin-top:10px" }), summaryTable({ ...o, tax_percent: 0, coupon: o.coupon_code }),
-          o.status === "created" ? h("button", { class: "act", style: "width:100%;margin-top:14px", onclick: () => go("/pay/" + o.id) }, "Pay now") : null))));
+          o.status === "created" ? h("button", { class: "act", style: "width:100%;margin-top:14px", onclick: () => go("/pay/" + o.id) }, "Pay now") : null),
+          ...refundCards(o))));
     const openRefund = (o.refunds || []).some((r) => !["refunded", "rejected", "returned"].includes(r.status));
     return !(["cancelled", "rejected"].includes(o.status) || (o.status === "delivered" && !openRefund));
   };
@@ -676,7 +678,7 @@ function refundCards(o) {
       r.status === "rejected" ? h("p", { class: "muted" }, "This refund request was not approved.")
         : sent ? h("div", {}, h("p", { class: "muted" }, "This refund was not approved. " + (r.status === "returning" ? "Your item is being returned to you." : "Your item was returned to you.")),
             h("ul", { class: "steps" }, BACK.map((x, i) => h("li", { class: (i <= lastBack ? "done" : "") + (i === lastBack ? " now" : "") }, nice(x)))),
-            h("ul", { class: "timeline muted small" }, [...(r.tracking || [])].reverse().map((e) => h("li", {}, new Date(e.at).toLocaleString() + "  " + nice(e.status)))))
+            h("ul", { class: "timeline muted small" }, (r.tracking || []).map((e) => h("li", {}, new Date(e.at).toLocaleString() + "  " + nice(e.status)))))
         : h("ul", { class: "timeline" }, STEPS.map(([st, label]) => h("li", { style: reached(st) ? "" : "opacity:.45" }, (reached(st) ? "\u2713 " : "\u25cb ") + label + "  ", h("span", { class: "muted small" }, at(st))))),
       r.comment && (r.status === "rejected" || sent) ? h("div", { class: "msg err", style: "margin-top:10px" }, h("b", {}, "Our team: "), r.comment) : null);
   });
@@ -689,29 +691,23 @@ async function refundView(orderId) {
   const eligible = o.items.filter((i) => i.refundable && i.quantity - i.refund_qty > 0);
   if (!eligible.length) return h("div", { class: "card" }, h("h3", {}, "Nothing left to refund"), back);
   const pre = new URLSearchParams(location.search).get("item");
-  const sel = {};
-  for (const i of eligible) sel[i.product_id] = pre ? (i.product_id === pre ? 1 : 0) : 0;
-  const total = h("b", {}, money(0));
+  const item = eligible.find((i) => i.product_id === pre);  // one request is for one item: it is approved or rejected by itself
+  if (!item) return h("div", { class: "card" }, h("h3", {}, "Choose an item"), h("p", { class: "muted" }, "Refunds are requested for one item at a time. Use the Refund button next to the item."), back);
+  const left = item.quantity - item.refund_qty;
+  let count = 1;
+  const total = h("b", {}, money(refundShare(o, item, 1)));
   const err = h("div", {});
-  const calc = () => { total.textContent = money(eligible.reduce((a, i) => a + refundShare(o, i, sel[i.product_id]), 0)); };
-  const rows = eligible.map((i) => {
-    const left = i.quantity - i.refund_qty;
-    const qty = h("select", { style: "width:70px", disabled: !sel[i.product_id], onchange: (e) => { sel[i.product_id] = Number(e.target.value); calc(); } }, Array.from({ length: left }, (_, n) => h("option", { value: n + 1 }, n + 1)));
-    const box = h("input", { type: "checkbox", ...(sel[i.product_id] ? { checked: true } : {}), onchange: (e) => { sel[i.product_id] = e.target.checked ? Number(qty.value) : 0; qty.disabled = !e.target.checked; calc(); } });
-    return h("label", { class: "row between", style: "flex-wrap:nowrap;padding:8px 0;border-top:1px solid var(--line)" }, h("span", {}, box, " " + itemName(i.product_id)), h("span", { class: "row", style: "flex-wrap:nowrap" }, qty, h("span", { class: "muted small" }, money(i.price_cents) + " each")));
-  });
+  const qty = left > 1 ? h("select", { style: "width:70px", onchange: (e) => { count = Number(e.target.value); total.textContent = money(refundShare(o, item, count)); } }, Array.from({ length: left }, (_, n) => h("option", { value: n + 1 }, n + 1))) : null;
   const reason = h("select", { id: "rf_reason" }, ["Item is damaged", "Wrong item received", "Does not fit", "Not as described", "Other"].map((x) => h("option", { value: x }, x)));
   const note = h("textarea", { id: "rf_note", rows: "2", maxlength: "300", placeholder: "Add a note (optional)", style: "width:100%" });
   const send = h("button", { class: "act", style: "margin-top:14px" }, "Submit refund request");
   send.onclick = () => act(async () => {
-    const items = eligible.filter((i) => sel[i.product_id] > 0).map((i) => ({ product_id: i.product_id, quantity: sel[i.product_id] }));
-    if (!items.length) { err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, "Choose at least one item")); return; }
-    await api("POST", `/api/order/${orderId}/refund`, { items, reason: reason.value, note: note.value.trim() || null });
+    await api("POST", `/api/order/${orderId}/refund`, { items: [{ product_id: item.product_id, quantity: count }], reason: reason.value, note: note.value.trim() || null });
     go("/order/" + orderId);
   });
-  calc();
   return h("div", {}, h("h2", {}, "Refund for order #" + (o.number || o.id)), h("div", { class: "msg warn" }, ...refundBanner(o).map((b) => b.textContent)),
-    h("div", { class: "card", style: "max-width:620px" }, h("h3", {}, "Choose items to refund"), ...rows,
+    h("div", { class: "card", style: "max-width:620px" }, h("h3", {}, "Item to refund"),
+      h("div", { class: "row between", style: "flex-wrap:nowrap;padding:8px 0;border-top:1px solid var(--line)" }, h("span", {}, itemName(item.product_id)), qty ? h("span", { class: "row", style: "flex-wrap:nowrap" }, "Quantity ", qty) : h("span", { class: "muted" }, "1 x")),
       h("label", { for: "rf_reason" }, "Reason"), reason, h("label", { for: "rf_note" }, "Note"), note,
       h("div", { class: "row between", style: "margin-top:12px" }, h("span", {}, "Refund to your original card"), total), send, err), back);
 }
