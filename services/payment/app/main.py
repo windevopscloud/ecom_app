@@ -71,10 +71,10 @@ def create_intent(order_id: int, c: dict = Depends(who)) -> dict:
     if p["status"] == "succeeded":
         raise HTTPException(status_code=409, detail="already paid")
     stripe, keys = _stripe()
-    # the idempotency key makes a repeated call return the same PaymentIntent
+    # the idempotency key makes a repeated call return the same PaymentIntent; it holds the amount and customer too, because Stripe rejects a key reused with other parameters (order ids start again after a database reset)
     intent = stripe.PaymentIntent.create(
         amount=p["amount_cents"], currency=p["currency"], automatic_payment_methods={"enabled": True, "allow_redirects": "never"},
-        metadata={"order_id": str(order_id)}, idempotency_key=f"order-{order_id}",
+        metadata={"order_id": str(order_id)}, idempotency_key=f"order-{order_id}-{p['amount_cents']}-{p['customer_id']}",
     )
     with postgres_connection() as db:
         db.execute("update payments set stripe_payment_id = %s, updated_at = now() where order_id = %s", (intent["id"], order_id))
@@ -114,7 +114,7 @@ def refund_payment(body: RefundCall) -> dict:
     stripe, _ = _stripe()
     try:
         r = stripe.Refund.create(payment_intent=p["stripe_payment_id"], amount=body.amount_cents,
-                                 metadata={"order_id": str(body.order_id), "refund_id": body.refund_id}, idempotency_key="refund-" + body.refund_id)
+                                 metadata={"order_id": str(body.order_id), "refund_id": body.refund_id}, idempotency_key=f"refund-{body.order_id}-{body.refund_id}-{body.amount_cents}-{p['stripe_payment_id']}")
     except Exception as exc:  # StripeError (the class moved between stripe versions)
         log.warning("stripe refund failed for order %s: %s", body.order_id, exc)
         raise HTTPException(status_code=502, detail=getattr(exc, "user_message", None) or str(exc))
