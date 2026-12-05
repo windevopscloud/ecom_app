@@ -603,7 +603,8 @@ async function orderView(orderId) {
           h("div", { class: "card" }, h("h3", {}, "Delivery"),
             delivery
               ? h("div", {}, delivery.status === "failed" ? h("div", { class: "msg err" }, "Delivery failed") : null,
-                  h("ul", { class: "steps" }, FLOW.map((x, i) => h("li", { class: (i <= last ? "done" : "") + (i === last ? " now" : "") }, nice(x)))),
+                  delivery.status === "cancelled" ? h("div", { class: "msg err" }, "Delivery cancelled") : null,
+                  delivery.status === "cancelled" ? null : h("ul", { class: "steps" }, FLOW.map((x, i) => h("li", { class: (i <= last ? "done" : "") + (i === last ? " now" : "") }, nice(x)))),
                   h("ul", { class: "timeline muted small" }, delivery.events.map((e) => h("li", {}, new Date(e.at).toLocaleString() + "  " + nice(e.status) + (e.location ? " (" + e.location + ")" : "")))))
               : h("p", { class: "muted" }, o.status === "created" ? "Delivery starts after payment." : "Delivery will be set up in a moment ...")),
           h("div", { class: "card" }, h("h3", {}, "Order history"),

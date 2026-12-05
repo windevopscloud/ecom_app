@@ -27,7 +27,7 @@ log = logging.getLogger("delivery")
 app = create_app("delivery")
 
 KEYSPACE = "ecom_delivery"
-STATUSES = ["awaiting_pickup", "picked_up", "out_for_delivery", "delivered", "failed"]
+STATUSES = ["awaiting_pickup", "picked_up", "out_for_delivery", "delivered", "failed"]  # a cancelled delivery is set by the order being cancelled, not by hand
 read_scope = customer_or_staff("ext-api/delivery.read", "int-api/delivery.write")
 write_scope = staff("int-api/delivery.write")
 
@@ -73,8 +73,8 @@ def update(order_id: int, body: Update, _: dict = Depends(write_scope)) -> dict:
     if owner is None:
         raise HTTPException(status_code=404, detail="delivery not found")
     newest = shared_cassandra(KEYSPACE).execute("select status from delivery_events where delivery_id = %s limit 1", (order_id,)).one()
-    if newest and newest[0] == "delivered":
-        raise HTTPException(status_code=409, detail="the delivery is complete, its status cannot be changed")
+    if newest and newest[0] in ("delivered", "cancelled"):
+        raise HTTPException(status_code=409, detail=f"the delivery is {newest[0]}, its status cannot be changed")
     _add_event(order_id, body.status, body.location)
     publish("delivery.updated", {"order_id": order_id, "customer_id": owner, "status": body.status})
     return {"order_id": order_id, "status": body.status}
@@ -92,7 +92,27 @@ def _on_order_paid(key: str, body: dict) -> None:
     publish("delivery.updated", {"order_id": order_id, "customer_id": body["customer_id"], "status": "awaiting_pickup"})
 
 
-app.add_event_handler("startup", lambda: start_consumer("delivery.q", ["order.paid"], _on_order_paid))
+def _on_order_cancelled(body: dict) -> None:
+    """The order was cancelled: the delivery stops (the scheduler leaves a cancelled delivery alone)."""
+    order_id = int(body["order_id"])
+    owner = _owner(order_id)
+    if owner is None:
+        return  # not paid yet, there is no delivery
+    newest = shared_cassandra(KEYSPACE).execute("select status from delivery_events where delivery_id = %s limit 1", (order_id,)).one()
+    if newest and newest[0] in ("delivered", "cancelled"):
+        return
+    _add_event(order_id, "cancelled", None)
+    publish("delivery.updated", {"order_id": order_id, "customer_id": owner, "status": "cancelled"})
+
+
+def _on_order_event(key: str, body: dict) -> None:
+    if key == "order.paid":
+        _on_order_paid(key, body)
+    elif key == "order.status" and body.get("status") == "cancelled":
+        _on_order_cancelled(body)
+
+
+app.add_event_handler("startup", lambda: start_consumer("delivery.q", ["order.paid", "order.status"], _on_order_event))
 
 
 # ---- scheduler ----
