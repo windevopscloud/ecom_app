@@ -39,7 +39,7 @@
 <script>
 "use strict";
 // Staff sign in with Cognito (authorization code + PKCE, no secret in the browser); the access token goes to the staff API.
-const VIEWS = ["Orders", "Refunds", "Customers", "Archive", "Inventory", "Tickets", "Notifications"];
+const VIEWS = ["Orders", "Returns", "Customers", "Archive", "Inventory", "Tickets", "Notifications"];
 let cfg = null;
 let view = "Orders";
 
@@ -116,21 +116,33 @@ const itemLines = (items) => h("div", {}, (items || []).map((i) => h("div", {}, 
   h("span", { class: "muted", style: "font-size:12px" }, "  " + i.product_id + (i.category ? " · " + i.category : "")))));
 
 // ---- views ----
-const DELIVERY_STATUSES = ["awaiting_pickup", "picked_up", "out_for_delivery", "delivered", "failed"];
-// delivery status is separate from the order status: "delivered" here also marks the order delivered (event delivery.updated)
+// the delivery moves by itself (the delivery service stands in for the drivers) and the order follows it: staff only see where it is
 function deliveryControl(orderId) {
-  const sel = h("select", {}, DELIVERY_STATUSES.map((s) => h("option", { value: s }, s.replace(/_/g, " "))));
-  const where = h("input", { placeholder: "location (optional)", style: "width:150px" });
-  const now = h("span", { class: "muted" });
-  api("GET", "/api/delivery/" + orderId).then((d) => { if (d) { now.textContent = d.status ? d.status.replace(/_/g, " ") : ""; if (d.status) sel.value = d.status; } }).catch(() => {});
-  return h("div", {}, now, h("div", { class: "row", style: "margin:4px 0 0" }, sel, where, h("button", { class: "act", onclick: async () => {
-    try { await api("POST", `/api/delivery/${orderId}/status`, { status: sel.value, location: where.value || null }); say("Delivery of order #" + orderId + " is now " + sel.value.replace(/_/g, " ")); show(); } catch (e) { say(e.message, "err"); }
-  } }, "Set")));
+  const now = h("span", { class: "muted" }, "...");
+  api("GET", "/api/delivery/" + orderId).then((d) => { now.textContent = d && d.status ? d.status.replace(/_/g, " ") : "not started"; }).catch(() => { now.textContent = ""; });
+  return now;
 }
 
-// an order is finished when it is delivered, cancelled, rejected or abandoned: it moves to the Archive tab, read only (an open refund is worked in the Refunds tab)
+// a small box that asks staff for the reason (the customer sees it); onConfirm gets the text and may throw to show an error
+function askReason(title, hint, confirmLabel, onConfirm) {
+  const box = h("textarea", { rows: "3", style: "width:100%;box-sizing:border-box", placeholder: "Reason, for example: the item came back used" });
+  const err = h("div", { class: "msg err", style: "display:none;margin-top:8px" });
+  const overlay = h("div", { style: "position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50" });
+  const close = () => overlay.remove();
+  const ok = h("button", { class: "act", onclick: async () => {
+    const t = box.value.trim();
+    if (t.length < 3) { err.textContent = "Type a reason for the customer"; err.style.display = "block"; return; }
+    ok.disabled = true;
+    try { await onConfirm(t); close(); } catch (e) { ok.disabled = false; err.textContent = e.message; err.style.display = "block"; }
+  } }, confirmLabel);
+  overlay.append(h("div", { class: "card", style: "width:min(460px,92vw);margin:0" }, h("h3", { style: "margin-top:0" }, title), h("p", { class: "muted" }, hint), box, err,
+    h("div", { class: "row", style: "margin-top:12px" }, ok, h("button", { class: "ghost", onclick: close }, "Back"))));
+  document.body.append(overlay); box.focus();
+}
+
+// an order is finished when it is delivered, cancelled, rejected or abandoned: it moves to the Archive tab, read only (an open return is worked in the Returns tab)
 const ORDER_ACTIVE = ["created", "pending", "paid", "packed", "shipped"];
-const refundOpen = (r) => !["refunded", "rejected"].includes(r.status);
+const refundOpen = (r) => !["refunded", "rejected", "returned"].includes(r.status);
 const orderFinished = (o) => !ORDER_ACTIVE.includes(o.status);
 async function ordersView() {
   const all = await api("GET", "/api/order/all"); if (!all) return;
@@ -139,10 +151,9 @@ async function ordersView() {
   const body = h("tbody");
   for (const o of rows) {
     // the order follows the delivery by itself (packed, shipped, delivered): the only thing staff do by hand is cancel an order that has not left yet
-    const cancel = h("button", { class: "act", onclick: async () => {
-      if (!confirm("Cancel order #" + o.id + "?")) return;
-      try { await api("POST", `/api/order/${o.id}/status`, { status: "cancelled" }); say("Order #" + o.id + " is cancelled"); show(); } catch (e) { say(e.message, "err"); }
-    } }, "Cancel order");
+    const cancel = h("button", { class: "act", onclick: () => askReason("Cancel order #" + o.id, "The customer sees this reason on their order.", "Cancel order", async (comment) => {
+      await api("POST", `/api/order/${o.id}/status`, { status: "cancelled", comment }); say("Order #" + o.id + " is cancelled"); show();
+    }) }, "Cancel order");
     body.append(h("tr", {},
       h("td", {}, "#" + o.id), h("td", {}, placed(o.created_at)), h("td", {}, who(o)), h("td", {}, o.status), h("td", {}, money(o.total_cents) + " " + o.currency),
       h("td", {}, itemLines(o.items)),
@@ -159,12 +170,12 @@ async function archiveView() {
   const refunds = all.flatMap((o) => (o.refunds || []).filter((r) => !refundOpen(r)).map((r) => ({ o, r })));
   const when = (t) => t ? new Date(t).toLocaleString() : "-";
   const ot = done.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Placed", "Customer", "Status", "Total", "Items"].map((t) => h("th", {}, t)))),
-    h("tbody", {}, done.map((o) => h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, placed(o.created_at)), h("td", {}, who(o)), h("td", {}, o.status), h("td", {}, money(o.total_cents) + " " + o.currency), h("td", {}, itemLines(o.items)))))) : h("p", { class: "muted" }, "No finished orders yet.");
+    h("tbody", {}, done.map((o) => h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, placed(o.created_at)), h("td", {}, who(o)), h("td", {}, o.status, o.cancel_reason ? h("div", { class: "muted", style: "font-size:12px" }, "reason: " + o.cancel_reason) : null), h("td", {}, money(o.total_cents) + " " + o.currency), h("td", {}, itemLines(o.items)))))) : h("p", { class: "muted" }, "No finished orders yet.");
   const rt = refunds.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Customer", "Items", "Amount", "Reason", "Requested", "Result"].map((t) => h("th", {}, t)))),
     h("tbody", {}, refunds.map(({ o, r }) => h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, o.customer_id.slice(0, 8)),
       h("td", {}, itemLines(r.items.map((i) => ({ ...(o.items.find((x) => x.product_id === i.product_id) || {}), ...i })))), h("td", {}, money(r.amount_cents)),
-      h("td", {}, r.reason + (r.note ? " - " + r.note : "")), h("td", {}, when(r.requested_at)), h("td", {}, r.status))))) : h("p", { class: "muted" }, "No finished refunds yet.");
-  return h("div", {}, h("div", { class: "card" }, h("h3", {}, "Finished orders"), ot), h("div", { class: "card", style: "margin-top:16px" }, h("h3", {}, "Finished refunds"), rt));
+      h("td", {}, r.reason + (r.note ? " - " + r.note : "")), h("td", {}, when(r.requested_at)), h("td", {}, RETURN_STATUS[r.status] || r.status, r.comment ? h("div", { class: "muted", style: "font-size:12px" }, "our reason: " + r.comment) : null))))) : h("p", { class: "muted" }, "No finished returns yet.");
+  return h("div", {}, h("div", { class: "card" }, h("h3", {}, "Finished orders"), ot), h("div", { class: "card", style: "margin-top:16px" }, h("h3", {}, "Finished returns"), rt));
 }
 
 // find a customer by customer number (C0007) or by part of the e-mail or name; verify them with the last 4 digits of the mobile
@@ -203,19 +214,31 @@ async function customersView() {
 let customerQuery = "";
 
 // refund requests of delivered orders: approve, mark the item as received, then refund (Stripe refund to the customer's card)
-const REFUND_ACTIONS = { requested: [["approved", "Approve"], ["rejected", "Reject"]], approved: [["received", "Item received"], ["rejected", "Reject"]], received: [["refunded", "Refund to card"]] };
-async function refundsView() {
+// one tab for the whole return: approve or reject, the item coming back, the check, the money (or the item going back to the customer)
+const RETURN_STATUS = { requested: "requested", approved: "waiting for the item", received: "item received, checking", returning: "returning to customer", returned: "returned to customer", refunded: "refunded", rejected: "rejected" };
+const REFUND_ACTIONS = {
+  requested: [["approved", "Approve return", false], ["rejected", "Reject", true]],
+  approved: [["received", "Item received", false], ["rejected", "Reject", true]],
+  received: [["refunded", "Refund to card", false], ["returning", "Reject, send back", true]],  // true: asks for a reason
+};
+const niceStep = (st) => String(st || "").replace(/_/g, " ");
+async function returnsView() {
   const rows = await api("GET", "/api/order/all?status=delivered"); if (!rows) return;
   const body = h("tbody");
   for (const o of rows) for (const r of (o.refunds || []).filter(refundOpen)) {
-    const acts = (REFUND_ACTIONS[r.status] || []).map(([st, label]) => h("button", { class: "act", style: "margin-right:6px", onclick: async () => {
-      try { await api("POST", `/api/order/${o.id}/refund/${r.id}/status`, { status: st }); say(`Refund of order #${o.id}: ${st}`); show(); } catch (e) { say(e.message, "err"); }
-    } }, label));
-    body.append(h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, o.customer_id.slice(0, 8)),
+    const act = async (st, comment) => { await api("POST", `/api/order/${o.id}/refund/${r.id}/status`, { status: st, comment }); say(`Return of order #${o.id}: ${RETURN_STATUS[st]}`); show(); };
+    const acts = (REFUND_ACTIONS[r.status] || []).map(([st, label, needsReason]) => h("button", { class: "act", style: "margin:0 6px 6px 0", onclick: needsReason
+      ? () => askReason(label + ", order #" + o.id, st === "returning" ? "The item goes back to the customer and the customer sees this reason. No money is refunded." : "The customer sees this reason.", label, (c) => act(st, c))
+      : async () => { try { await act(st); } catch (e) { say(e.message, "err"); } } }, label));
+    const track = r.status === "returning" ? niceStep((r.tracking || []).slice(-1)[0]?.status) : "";
+    body.append(h("tr", {},
+      h("td", {}, "#" + o.id), h("td", {}, who(o)),
       h("td", {}, itemLines(r.items.map((i) => ({ ...(o.items.find((x) => x.product_id === i.product_id) || {}), ...i })))), h("td", {}, money(r.amount_cents)),
-      h("td", {}, r.reason + (r.note ? " - " + r.note : "")), h("td", {}, new Date(r.requested_at).toLocaleString()), h("td", {}, r.status), h("td", {}, acts.length ? acts : h("span", { class: "muted" }, "done"))));
+      h("td", {}, r.reason + (r.note ? " - " + r.note : "")), h("td", {}, placed(r.requested_at)),
+      h("td", {}, RETURN_STATUS[r.status] || r.status, track ? h("div", { class: "muted", style: "font-size:12px" }, "tracking: " + track) : null),
+      h("td", {}, acts.length ? acts : h("span", { class: "muted" }, "moves by itself"))));
   }
-  if (!body.children.length) return h("div", { class: "card muted" }, "No open refund requests. Finished refunds are in the Archive tab.");
+  if (!body.children.length) return h("div", { class: "card muted" }, "No open returns. Finished returns are in the Archive tab.");
   return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Customer", "Items", "Amount", "Reason", "Requested", "Status", "Action"].map((t) => h("th", {}, t)))), body));
 }
 
@@ -270,12 +293,12 @@ async function notificationsView() {
   return h("div", { class: "card" }, h("div", { class: "row" }, cust, h("button", { class: "act", onclick: go }, "Show")), out);
 }
 
-const RENDER = { Orders: ordersView, Refunds: refundsView, Customers: customersView, Archive: archiveView, Inventory: inventoryView, Tickets: ticketsView, Notifications: notificationsView };
+const RENDER = { Orders: ordersView, Returns: returnsView, Customers: customersView, Archive: archiveView, Inventory: inventoryView, Tickets: ticketsView, Notifications: notificationsView };
 
 // the lists refresh by themselves every 5 seconds, except while staff are using a dropdown or a field
 let refreshTimer = null;
 async function refreshQuietly() {
-  if (!["Orders", "Refunds", "Archive"].includes(view)) return;
+  if (!["Orders", "Returns", "Archive"].includes(view)) return;
   const a = document.activeElement;
   if (a && ["SELECT", "INPUT"].includes(a.tagName) && $("main").contains(a)) return;
   try { const el = await RENDER[view](); const b = document.activeElement; if (el && !(b && ["SELECT", "INPUT"].includes(b.tagName) && $("main").contains(b))) $("main").replaceChildren(el); } catch (e) { /* the next round tries again */ }

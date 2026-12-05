@@ -9,6 +9,9 @@ stock is reserved at the inventory service, and the other services learn about i
 import json
 import logging
 import os
+import threading
+import time
+import random
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -57,7 +60,7 @@ def _event(order_id: int, event_type: str, payload: dict) -> None:
 def _order(c, order_id: int) -> dict | None:
     row = c.execute(
         "select id, customer_id, status, total_cents, currency, created_at, subtotal_cents, discount_cents, shipping_cents, tax_cents, coupon_code, ship_address, delivered_at, refunds, "
-        "customer_no, customer_email, customer_name, customer_phone_last4 "
+        "customer_no, customer_email, customer_name, customer_phone_last4, cancel_reason "
         "from orders where id = %s", (order_id,),
     ).fetchone()
     if not row:
@@ -82,6 +85,7 @@ def _order(c, order_id: int) -> dict | None:
         # the price split; orders from before it was stored have only the total
         "subtotal_cents": row[6] or row[3], "discount_cents": row[7] or 0, "shipping_cents": row[8] or 0, "tax_cents": row[9] or 0, "coupon_code": row[10],
         "address": json.loads(row[11]) if row[11] else None,
+        "cancel_reason": row[18],  # what staff wrote when they cancelled the order, shown to the customer
         "customer_no": row[14], "customer_email": row[15], "customer_name": row[16], "customer_phone_last4": row[17],  # only the last 4 digits of the mobile are kept
         "items": [{"product_id": i[0], "quantity": i[1], "price_cents": i[2], "refundable": i[0] not in NON_REFUNDABLE, "refund_qty": taken.get(i[0], 0)} for i in items],
     }
@@ -89,6 +93,7 @@ def _order(c, order_id: int) -> dict | None:
 
 class StatusChange(BaseModel):
     status: str
+    comment: str | None = Field(default=None, max_length=300)  # the reason: required when staff cancel an order
 
 
 @app.get("/api/order")
@@ -174,7 +179,6 @@ def place_order(body: PlaceOrder, c: dict = Depends(place_scope)) -> dict:
 
 def _product(pid: str) -> dict:
     """Name and category of a product for the staff lists. A catalog that cannot be reached only leaves them empty."""
-    import time
     hit = _product_info.get(pid)
     if hit and time.time() - hit[0] < 300:
         return hit[1]
@@ -284,9 +288,16 @@ class RefundRequest(BaseModel):
 
 class RefundStatus(BaseModel):
     status: str
+    comment: str | None = Field(default=None, max_length=300)  # the reason: required when staff reject a return or send the item back
 
 
-REFUND_NEXT = {"requested": {"approved", "rejected"}, "approved": {"received", "rejected"}, "received": {"refunded"}}
+# a return: requested -> approved (waiting for the item) -> received (checking) -> refunded, or rejected; a rejection after the item arrived sends it back
+# ("returning"), which then tracks itself (awaiting pickup, picked up, out for delivery, delivered) and ends as "returned"
+REFUND_NEXT = {"requested": {"approved", "rejected"}, "approved": {"received", "rejected"}, "received": {"refunded", "returning"}}
+NEEDS_REASON = {"rejected", "returning"}
+RETURN_FLOW = ["awaiting_pickup", "picked_up", "out_for_delivery", "delivered"]
+RETURN_STEP_SECONDS = int(os.getenv("RETURN_STEP_SECONDS", "60"))
+REFUND_FINISHED = ("refunded", "rejected", "returned")
 
 
 def _refund_amount(o: dict, line: dict, qty: int) -> int:
@@ -347,6 +358,9 @@ def change_refund(order_id: int, refund_id: str, body: RefundStatus, _: dict = D
         raise HTTPException(status_code=404, detail="refund not found")
     if body.status not in REFUND_NEXT.get(r["status"], set()):
         raise HTTPException(status_code=400, detail=f"a {r['status']} refund cannot become {body.status}")
+    comment = (body.comment or "").strip()
+    if body.status in NEEDS_REASON and len(comment) < 3:
+        raise HTTPException(status_code=400, detail="type a reason for the customer")
     if body.status == "refunded":  # the money goes back to the card through Stripe (payment service)
         try:
             resp = httpx.post(f"{PAYMENT_URL}/internal/refund", json={"order_id": order_id, "amount_cents": r["amount_cents"], "refund_id": r["id"]}, timeout=30)
@@ -357,7 +371,11 @@ def change_refund(order_id: int, refund_id: str, body: RefundStatus, _: dict = D
             raise HTTPException(status_code=502, detail="Stripe refund failed: " + str(resp.json().get("detail", resp.status_code)))
     now = datetime.now(timezone.utc).isoformat()
     r["status"] = body.status
-    r["history"].append({"status": body.status, "at": now})
+    r["history"].append({"status": body.status, "at": now, **({"comment": comment} if comment else {})})
+    if comment:
+        r["comment"] = comment
+    if body.status == "returning":
+        r["tracking"] = [{"status": RETURN_FLOW[0], "at": now}]  # the item goes back to the customer; the scheduler moves it on
     _save_refunds(order_id, refunds)
     _event(order_id, "refund_" + body.status, {"refund_id": r["id"], "amount_cents": r["amount_cents"]})
     publish("order.refund", {"order_id": order_id, "customer_id": o["customer_id"], "refund_id": r["id"], "status": body.status, "amount_cents": r["amount_cents"]})
@@ -391,8 +409,15 @@ def change_status(order_id: int, body: StatusChange, _: dict = Depends(staff_sco
     allowed = ("created", "paid", "packed", "shipped") if body.status == "cancelled" else ("paid", "packed", "shipped")  # only an open order can be changed by hand
     if o["status"] not in allowed:
         raise HTTPException(status_code=409, detail=f"order is {o['status']}: it is finished or not paid, so its status cannot be changed")
+    reason = (body.comment or "").strip()
+    if body.status == "cancelled" and len(reason) < 3:
+        raise HTTPException(status_code=400, detail="type a reason for the customer")
     _set_status(order_id, body.status)
-    _event(order_id, body.status, {"by": "staff"})
+    if body.status == "cancelled":
+        with postgres_connection() as db:
+            db.execute("update orders set cancel_reason = %s where id = %s", (reason, order_id))
+            db.commit()
+    _event(order_id, body.status, {"by": "staff", "reason": reason} if reason else {"by": "staff"})
     if body.status == "cancelled":
         try:
             httpx.post(f"{INVENTORY_URL}/internal/release/{order_id}", timeout=10)
@@ -446,3 +471,47 @@ def _start() -> None:
 
 
 app.add_event_handler("startup", _start)
+
+
+# ---- the item going back to the customer after a rejected return: it tracks itself like a delivery ----
+def _advance_returns() -> int:
+    moved = 0
+    with postgres_connection() as db:
+        ids = [r[0] for r in db.execute("select id from orders where refunds like %s", ('%"returning"%',)).fetchall()]
+    for oid in ids:
+        with postgres_connection() as db:
+            row = db.execute("select refunds from orders where id = %s for update", (oid,)).fetchone()  # the lock keeps two replicas from moving it twice
+            refunds = json.loads(row[0]) if row and row[0] else []
+            changed = False
+            for r in refunds:
+                if r["status"] != "returning":
+                    continue
+                last = r["tracking"][-1]
+                if (datetime.now(timezone.utc) - datetime.fromisoformat(last["at"])).total_seconds() < RETURN_STEP_SECONDS:
+                    continue
+                nxt = RETURN_FLOW[RETURN_FLOW.index(last["status"]) + 1]
+                now = datetime.now(timezone.utc).isoformat()
+                r["tracking"].append({"status": nxt, "at": now})
+                if nxt == RETURN_FLOW[-1]:
+                    r["status"] = "returned"
+                    r["history"].append({"status": "returned", "at": now})
+                changed = True
+                moved += 1
+            if changed:
+                db.execute("update orders set refunds = %s where id = %s", (json.dumps(refunds), oid))
+            db.commit()
+    return moved
+
+
+def _return_scheduler() -> None:
+    if RETURN_STEP_SECONDS <= 0:
+        return
+    while True:
+        time.sleep(random.uniform(10, 15))
+        try:
+            _advance_returns()
+        except Exception:
+            log.warning("return scheduler run failed", exc_info=True)
+
+
+app.add_event_handler("startup", lambda: threading.Thread(target=_return_scheduler, name="return-scheduler", daemon=True).start())

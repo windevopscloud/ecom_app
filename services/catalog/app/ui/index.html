@@ -598,6 +598,7 @@ async function orderView(orderId) {
       h("div", { class: "row between" }, h("h2", { style: "margin:0" }, "Order #" + (o.number || o.id)), h("span", { class: tagClass(o.status) }, nice(o.status))),
       h("p", { class: "muted small" }, "Placed " + new Date(o.created_at).toLocaleString() + ". The status updates by itself on this page."),
       ...refundBanner(o),
+      ...(o.status === "cancelled" && o.cancel_reason ? [h("div", { class: "msg err" }, h("b", {}, "Order cancelled by our team. "), o.cancel_reason)] : []),
       h("div", { class: "two" },
         h("div", {},
           h("div", { class: "card" }, h("h3", {}, "Delivery"),
@@ -613,7 +614,7 @@ async function orderView(orderId) {
           itemsList(o),
           h("div", { style: "margin-top:10px" }), summaryTable({ ...o, tax_percent: 0, coupon: o.coupon_code }),
           o.status === "created" ? h("button", { class: "act", style: "width:100%;margin-top:14px", onclick: () => go("/pay/" + o.id) }, "Pay now") : null))));
-    const openRefund = (o.refunds || []).some((r) => !["refunded", "rejected"].includes(r.status));
+    const openRefund = (o.refunds || []).some((r) => !["refunded", "rejected", "returned"].includes(r.status));
     return !(["cancelled", "rejected"].includes(o.status) || (o.status === "delivered" && !openRefund));
   };
   const first = await draw();
@@ -652,7 +653,7 @@ function itemsList(o) {  // the order's items, each with its refund button or re
     const rf = [...o.refunds].reverse().find((r) => r.status !== "rejected" && r.items.some((x) => x.product_id === i.product_id));
     const line = rf ? rf.items.find((x) => x.product_id === i.product_id) : null;
     const side = !delivered ? null : !i.refundable ? h("span", { class: "tag", style: "white-space:nowrap" }, "Refund not eligible")
-      : rf && rf.status === "refunded" ? h("span", { class: "tag ok" }, "refunded " + money(line.amount_cents)) : rf ? h("span", { class: "tag warn" }, "refund " + rf.status) : null;
+      : rf && rf.status === "refunded" ? h("span", { class: "tag ok" }, "refunded " + money(line.amount_cents)) : rf ? h("span", { class: "tag warn" }, rf.status === "returning" ? "item coming back to you" : rf.status === "returned" ? "item returned to you" : "refund " + rf.status) : null;
     const btn = delivered && i.refundable && i.quantity - i.refund_qty > 0
       ? h("button", { class: "ghost small", disabled: !o.refund_open, onclick: () => go(`/order/${o.id}/refund?item=${encodeURIComponent(i.product_id)}`) }, "Refund") : null;
     return h("div", { class: "row between", style: "flex-wrap:nowrap;padding:8px 0;border-top:1px solid var(--line)" },
@@ -662,14 +663,22 @@ function itemsList(o) {  // the order's items, each with its refund button or re
 }
 function refundCards(o) {
   const STEPS = [["requested", "Requested"], ["approved", "Approved by our team"], ["received", "Item received back"], ["refunded", "Refunded to your card (up to 5 business days)"]];
+  const BACK = ["awaiting_pickup", "picked_up", "out_for_delivery", "delivered"];  // the item going back to the customer after a rejected return
   return o.refunds.map((r) => {
     const at = (st) => { const e = r.history.find((x) => x.status === st); return e ? new Date(e.at).toLocaleString() : ""; };
     const reached = (st) => r.history.some((x) => x.status === st);
+    const sent = r.status === "returning" || r.status === "returned";
+    const lastBack = sent ? BACK.indexOf((r.tracking || []).slice(-1)[0]?.status) : -1;
+    const tagText = r.status === "returning" ? "item coming back to you" : r.status === "returned" ? "item returned to you" : r.status;
     return h("div", { class: "card" }, h("div", { class: "row between" }, h("h3", { style: "margin:0" }, "Refund of " + money(r.amount_cents)),
-        h("span", { class: "tag " + (r.status === "refunded" ? "ok" : r.status === "rejected" ? "" : "warn") }, r.status)),
+        h("span", { class: "tag " + (r.status === "refunded" ? "ok" : r.status === "rejected" ? "" : "warn") }, tagText)),
       h("div", { class: "muted small" }, r.items.map((x) => x.quantity + " x " + itemName(x.product_id)).join(", ") + " · " + r.reason),
       r.status === "rejected" ? h("p", { class: "muted" }, "This refund request was not approved.")
-        : h("ul", { class: "timeline" }, STEPS.map(([st, label]) => h("li", { style: reached(st) ? "" : "opacity:.45" }, (reached(st) ? "\u2713 " : "\u25cb ") + label + "  ", h("span", { class: "muted small" }, at(st))))));
+        : sent ? h("div", {}, h("p", { class: "muted" }, "This refund was not approved. " + (r.status === "returning" ? "Your item is being returned to you." : "Your item was returned to you.")),
+            h("ul", { class: "steps" }, BACK.map((x, i) => h("li", { class: (i <= lastBack ? "done" : "") + (i === lastBack ? " now" : "") }, nice(x)))),
+            h("ul", { class: "timeline muted small" }, [...(r.tracking || [])].reverse().map((e) => h("li", {}, new Date(e.at).toLocaleString() + "  " + nice(e.status)))))
+        : h("ul", { class: "timeline" }, STEPS.map(([st, label]) => h("li", { style: reached(st) ? "" : "opacity:.45" }, (reached(st) ? "\u2713 " : "\u25cb ") + label + "  ", h("span", { class: "muted small" }, at(st))))),
+      r.comment && (r.status === "rejected" || sent) ? h("div", { class: "msg err", style: "margin-top:10px" }, h("b", {}, "Our team: "), r.comment) : null);
   });
 }
 async function refundView(orderId) {
