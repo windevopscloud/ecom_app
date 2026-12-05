@@ -8,7 +8,7 @@ on:
       service:
         description: "Service name (catalog, cart, order, payment, inventory, delivery, driver, notification, backoffice) or all"
         required: true
-        default: "catalog"
+        default: "all"
       tag:
         description: "Image tag (short commit sha pushed by ci-build), or latest = newest image in each ECR repo"
         required: true
