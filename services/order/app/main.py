@@ -9,6 +9,7 @@ stock is reserved at the inventory service, and the other services learn about i
 import json
 import logging
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -55,7 +56,8 @@ def _event(order_id: int, event_type: str, payload: dict) -> None:
 
 def _order(c, order_id: int) -> dict | None:
     row = c.execute(
-        "select id, customer_id, status, total_cents, currency, created_at, subtotal_cents, discount_cents, shipping_cents, tax_cents, coupon_code, ship_address, delivered_at, refunds "
+        "select id, customer_id, status, total_cents, currency, created_at, subtotal_cents, discount_cents, shipping_cents, tax_cents, coupon_code, ship_address, delivered_at, refunds, "
+        "customer_no, customer_email, customer_name, customer_phone_last4 "
         "from orders where id = %s", (order_id,),
     ).fetchone()
     if not row:
@@ -80,6 +82,7 @@ def _order(c, order_id: int) -> dict | None:
         # the price split; orders from before it was stored have only the total
         "subtotal_cents": row[6] or row[3], "discount_cents": row[7] or 0, "shipping_cents": row[8] or 0, "tax_cents": row[9] or 0, "coupon_code": row[10],
         "address": json.loads(row[11]) if row[11] else None,
+        "customer_no": row[14], "customer_email": row[15], "customer_name": row[16], "customer_phone_last4": row[17],  # only the last 4 digits of the mobile are kept
         "items": [{"product_id": i[0], "quantity": i[1], "price_cents": i[2], "refundable": i[0] not in NON_REFUNDABLE, "refund_qty": taken.get(i[0], 0)} for i in items],
     }
 
@@ -133,12 +136,15 @@ def place_order(body: PlaceOrder, c: dict = Depends(place_scope)) -> dict:
     price = pricing.summarize(subtotal, coupon.decode() if isinstance(coupon, bytes) else coupon)
     total = price["total_cents"]
 
+    prof = {(k.decode() if isinstance(k, bytes) else k): (v.decode() if isinstance(v, bytes) else v) for k, v in redis.hgetall(f"profile:{c['sub']}").items()}  # saved at sign-in (verified ID token)
     with postgres_connection() as db:
+        known = db.execute("select customer_no from orders where customer_id = %s and customer_no is not null limit 1", (c["sub"],)).fetchone()
+        customer_no = known[0] if known else db.execute("select coalesce(max(customer_no), 0) + 1 from orders").fetchone()[0]  # the customer's own number, kept for all their orders
         order_id = db.execute(
-            "insert into orders (customer_id, status, total_cents, subtotal_cents, discount_cents, shipping_cents, tax_cents, coupon_code, ship_address) "
-            "values (%s, 'pending', %s, %s, %s, %s, %s, %s, %s) returning id",
+            "insert into orders (customer_id, status, total_cents, subtotal_cents, discount_cents, shipping_cents, tax_cents, coupon_code, ship_address, "
+            "customer_no, customer_email, customer_name, customer_phone_last4) values (%s, 'pending', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
             (c["sub"], total, price["subtotal_cents"], price["discount_cents"], price["shipping_cents"], price["tax_cents"], price["coupon"],
-             raw_address.decode() if isinstance(raw_address, bytes) else raw_address),
+             raw_address.decode() if isinstance(raw_address, bytes) else raw_address, customer_no, prof.get("email"), prof.get("name"), prof.get("last4")),
         ).fetchone()[0]
         for i in items:
             db.execute(
@@ -196,6 +202,73 @@ def all_orders(status: str | None = None, _: dict = Depends(staff_scope)) -> lis
             ids = [r[0] for r in db.execute("select id from orders order by id desc limit 100").fetchall()]
         orders = [_order(db, i) for i in ids]
     return [_with_names(o) for o in orders]
+
+
+# ---- customers: who is this (for staff), with only the last 4 digits of the mobile ----
+_jwks: dict = {}
+
+
+class ProfileSync(BaseModel):
+    id_token: str = Field(min_length=20, max_length=8000)
+
+
+@app.post("/api/order/profile")
+def sync_profile(body: ProfileSync, c: dict = Depends(place_scope)) -> dict:
+    """The shop sends the customer's ID token after sign-in. Its signature is checked against the Cognito pool of the access token, then the e-mail,
+    the name and the last 4 digits of the mobile are kept for staff to find the customer. The full mobile number is not stored."""
+    try:
+        import jwt  # PyJWT with the crypto extra
+        iss = str(c.get("iss", ""))
+        if not iss.startswith("https://cognito-idp."):
+            raise ValueError("issuer")
+        client = _jwks.setdefault(iss, jwt.PyJWKClient(f"{iss}/.well-known/jwks.json", cache_keys=True))
+        key = client.get_signing_key_from_jwt(body.id_token).key
+        d = jwt.decode(body.id_token, key, algorithms=["RS256"], audience=c.get("client_id"), issuer=iss)
+        if d.get("token_use") != "id" or d.get("sub") != c["sub"]:
+            raise ValueError("token")
+    except Exception:
+        log.warning("id token not accepted", exc_info=True)
+        raise HTTPException(status_code=400, detail="id token not accepted")
+    name = " ".join(x for x in [d.get("given_name"), d.get("family_name")] if x) or None
+    digits = "".join(ch for ch in str(d.get("phone_number") or "") if ch.isdigit())
+    prof = {"email": d.get("email") or "", "name": name or "", "last4": digits[-4:]}
+    redis = shared_redis()
+    redis.hset(f"profile:{c['sub']}", mapping=prof)
+    redis.expire(f"profile:{c['sub']}", 90 * 86400)
+    with postgres_connection() as db:  # the orders already placed get the details too
+        db.execute("update orders set customer_email = %s, customer_name = %s, customer_phone_last4 = %s where customer_id = %s",
+                   (prof["email"] or None, prof["name"] or None, prof["last4"] or None, c["sub"]))
+        db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/order/customers")
+def find_customers(q: str = "", _: dict = Depends(staff_scope)) -> list[dict]:
+    """Search by customer number (7, C7, C0007) or by part of the e-mail or name. Only customers with at least one order are listed."""
+    q = q.strip()[:80]
+    if not q:
+        return []
+    m = re.fullmatch(r"[cC]?0*(\d+)", q)
+    where, args = ("customer_no = %s", (int(m.group(1)),)) if m else ("(customer_email ilike %s or customer_name ilike %s)", (f"%{q}%", f"%{q}%"))
+    with postgres_connection() as db:
+        rows = db.execute(
+            "select customer_id, customer_no, max(customer_email), max(customer_name), max(customer_phone_last4), count(*), max(created_at) "
+            f"from orders where {where} group by customer_id, customer_no order by customer_no limit 20", args).fetchall()
+    return [{"customer_id": r[0], "customer_no": r[1], "email": r[2], "name": r[3], "phone_last4": r[4], "orders": r[5], "last_order_at": r[6].isoformat()} for r in rows]
+
+
+@app.get("/api/order/customers/{customer_no}")
+def customer_orders(customer_no: int, _: dict = Depends(staff_scope)) -> dict:
+    with postgres_connection() as db:
+        ids = [r[0] for r in db.execute("select id from orders where customer_no = %s order by id desc limit 50", (customer_no,)).fetchall()]
+        orders = [_order(db, i) for i in ids]
+    if not orders:
+        raise HTTPException(status_code=404, detail="customer not found")
+    first = orders[0]
+    return {"customer_no": customer_no, "customer_id": first["customer_id"], "email": next((o["customer_email"] for o in orders if o["customer_email"]), None),
+            "name": next((o["customer_name"] for o in orders if o["customer_name"]), None),
+            "phone_last4": next((o["customer_phone_last4"] for o in orders if o["customer_phone_last4"]), None),
+            "orders": [_with_names(o) for o in orders]}
 
 
 class RefundItem(BaseModel):

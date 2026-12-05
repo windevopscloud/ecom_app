@@ -1031,6 +1031,14 @@ function forgotView() {
 function go(path) { history.pushState(null, "", path); render(); window.scrollTo(0, 0); }
 window.addEventListener("popstate", () => render());
 
+// after sign-in the order service gets the verified ID token once, so staff can find the customer (customer number, e-mail, last 4 digits of the mobile)
+async function syncProfile() {
+  const idt = sessionStorage.getItem("id_token"), t = token();
+  if (!t || !idt || sessionStorage.getItem("prof_sync") === t.slice(-16)) return;
+  sessionStorage.setItem("prof_sync", t.slice(-16));
+  try { await api("POST", "/api/order/profile", { id_token: idt }); } catch (e) { sessionStorage.removeItem("prof_sync"); }  // tried again on the next page
+}
+
 async function render() {
   listeners = listeners.filter((l) => l.keep);
   timers.forEach((t) => clearInterval(t)); timers = [];
@@ -1061,6 +1069,7 @@ async function render() {
   if (el) main.replaceChildren(el);
   // the cart page loaded the cart itself; the other pages need the count (and which products are in the cart) from the cart service
   if (token()) { if (path !== "/cart") { try { await loadCart(); } catch (e) { /* header count only */ } } } else setState(Object.entries(guest().items));
+  syncProfile();  // once per sign-in, not waited for
   try { await loadWish(); } catch (e) { /* hearts stay empty */ }
 }
 

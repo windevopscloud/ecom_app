@@ -39,7 +39,7 @@
 <script>
 "use strict";
 // Staff sign in with Cognito (authorization code + PKCE, no secret in the browser); the access token goes to the staff API.
-const VIEWS = ["Orders", "Refunds", "Archive", "Inventory", "Tickets", "Notifications"];
+const VIEWS = ["Orders", "Refunds", "Customers", "Archive", "Inventory", "Tickets", "Notifications"];
 let cfg = null;
 let view = "Orders";
 
@@ -106,6 +106,10 @@ async function api(method, path, body) {
   return data;
 }
 const money = (c) => (c / 100).toFixed(2);
+const custNo = (n) => (n ? "C" + String(n).padStart(4, "0") : "-");
+const maskedMobile = (last4) => (last4 ? "+971 •• ••• " + last4 : "not known yet");  // only the last 4 digits are kept
+// a customer in the lists: number, name and e-mail (or the short id for a customer whose details are not saved yet)
+const who = (o) => h("div", {}, custNo(o.customer_no), h("div", { class: "muted", style: "font-size:12px" }, o.customer_email || o.customer_id.slice(0, 8)));
 const placed = (t) => (t ? new Date(t).toLocaleString() : "-");  // date and time the order was placed
 // one line per item: quantity, product name, then sku and category in grey
 const itemLines = (items) => h("div", {}, (items || []).map((i) => h("div", {}, i.quantity + " x " + (i.name || i.product_id),
@@ -137,7 +141,7 @@ async function ordersView() {
     const later = { paid: ["packed", "shipped", "delivered", "cancelled"], packed: ["shipped", "delivered", "cancelled"], shipped: ["delivered", "cancelled"] }[o.status] || ["cancelled"];  // only the steps ahead
     const sel = h("select", {}, later.map((s) => h("option", { value: s }, s)));
     body.append(h("tr", {},
-      h("td", {}, "#" + o.id), h("td", {}, placed(o.created_at)), h("td", {}, o.customer_id.slice(0, 8)), h("td", {}, o.status), h("td", {}, money(o.total_cents) + " " + o.currency),
+      h("td", {}, "#" + o.id), h("td", {}, placed(o.created_at)), h("td", {}, who(o)), h("td", {}, o.status), h("td", {}, money(o.total_cents) + " " + o.currency),
       h("td", {}, itemLines(o.items)),
       h("td", {}, ["paid", "packed", "shipped"].includes(o.status) ? h("div", {}, sel, " ", h("button", { class: "act", onclick: async () => {
         try { await api("POST", `/api/order/${o.id}/status`, { status: sel.value }); say("Order #" + o.id + " is now " + sel.value); show(); } catch (e) { say(e.message, "err"); }
@@ -154,13 +158,48 @@ async function archiveView() {
   const refunds = all.flatMap((o) => (o.refunds || []).filter((r) => !refundOpen(r)).map((r) => ({ o, r })));
   const when = (t) => t ? new Date(t).toLocaleString() : "-";
   const ot = done.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Placed", "Customer", "Status", "Total", "Items"].map((t) => h("th", {}, t)))),
-    h("tbody", {}, done.map((o) => h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, placed(o.created_at)), h("td", {}, o.customer_id.slice(0, 8)), h("td", {}, o.status), h("td", {}, money(o.total_cents) + " " + o.currency), h("td", {}, itemLines(o.items)))))) : h("p", { class: "muted" }, "No finished orders yet.");
+    h("tbody", {}, done.map((o) => h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, placed(o.created_at)), h("td", {}, who(o)), h("td", {}, o.status), h("td", {}, money(o.total_cents) + " " + o.currency), h("td", {}, itemLines(o.items)))))) : h("p", { class: "muted" }, "No finished orders yet.");
   const rt = refunds.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Customer", "Items", "Amount", "Reason", "Requested", "Result"].map((t) => h("th", {}, t)))),
     h("tbody", {}, refunds.map(({ o, r }) => h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, o.customer_id.slice(0, 8)),
       h("td", {}, itemLines(r.items.map((i) => ({ ...(o.items.find((x) => x.product_id === i.product_id) || {}), ...i })))), h("td", {}, money(r.amount_cents)),
       h("td", {}, r.reason + (r.note ? " - " + r.note : "")), h("td", {}, when(r.requested_at)), h("td", {}, r.status))))) : h("p", { class: "muted" }, "No finished refunds yet.");
   return h("div", {}, h("div", { class: "card" }, h("h3", {}, "Finished orders"), ot), h("div", { class: "card", style: "margin-top:16px" }, h("h3", {}, "Finished refunds"), rt));
 }
+
+// find a customer by customer number (C0007) or by part of the e-mail or name; verify them with the last 4 digits of the mobile
+async function customersView() {
+  const q = h("input", { placeholder: "Customer number (C0007) or e-mail", style: "width:320px", value: customerQuery });
+  const out = h("div", { style: "margin-top:14px" });
+  const open = async (no) => {
+    try {
+      const d = await api("GET", "/api/order/customers/" + no); if (!d) return;
+      out.replaceChildren(h("div", { class: "card" }, h("h3", {}, custNo(d.customer_no) + (d.name ? "  " + d.name : "")),
+        h("table", {}, h("tbody", {},
+          h("tr", {}, h("td", { class: "muted", style: "width:140px" }, "E-mail"), h("td", {}, d.email || "not known yet")),
+          h("tr", {}, h("td", { class: "muted" }, "Mobile"), h("td", {}, maskedMobile(d.phone_last4), h("span", { class: "muted", style: "font-size:12px" }, "  last 4 digits, for verification"))),
+          h("tr", {}, h("td", { class: "muted" }, "Orders"), h("td", {}, String(d.orders.length))))),
+        h("table", { style: "margin-top:12px" }, h("thead", {}, h("tr", {}, ["Order", "Placed", "Status", "Total", "Items"].map((t) => h("th", {}, t)))),
+          h("tbody", {}, d.orders.map((o) => h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, placed(o.created_at)), h("td", {}, o.status),
+            h("td", {}, money(o.total_cents) + " " + o.currency), h("td", {}, itemLines(o.items))))))),
+        h("button", { class: "ghost", style: "margin-top:10px", onclick: find }, "Back to results"));
+    } catch (e) { say(e.message, "err"); }
+  };
+  const find = async () => {
+    customerQuery = q.value.trim();
+    if (!customerQuery) { out.replaceChildren(h("p", { class: "muted" }, "Type a customer number or an e-mail.")); return; }
+    try {
+      const rows = await api("GET", "/api/order/customers?q=" + encodeURIComponent(customerQuery)); if (!rows) return;
+      out.replaceChildren(rows.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Customer", "Name", "E-mail", "Mobile", "Orders", "Last order", ""].map((t) => h("th", {}, t)))),
+        h("tbody", {}, rows.map((r) => h("tr", {}, h("td", {}, custNo(r.customer_no)), h("td", {}, r.name || "-"), h("td", {}, r.email || "not known yet"), h("td", {}, maskedMobile(r.phone_last4)),
+          h("td", {}, String(r.orders)), h("td", {}, placed(r.last_order_at)), h("td", {}, h("button", { class: "act", onclick: () => open(r.customer_no) }, "Open")))))) : h("p", { class: "muted" }, "No customer found. Only customers with an order are listed."));
+    } catch (e) { say(e.message, "err"); }
+  };
+  q.onkeydown = (ev) => { if (ev.key === "Enter") find(); };
+  const view_ = h("div", { class: "card" }, h("div", { class: "row" }, q, h("button", { class: "act", onclick: find }, "Search")), out);
+  if (customerQuery) find();
+  return view_;
+}
+let customerQuery = "";
 
 // refund requests of delivered orders: approve, mark the item as received, then refund (Stripe refund to the customer's card)
 const REFUND_ACTIONS = { requested: [["approved", "Approve"], ["rejected", "Reject"]], approved: [["received", "Item received"], ["rejected", "Reject"]], received: [["refunded", "Refund to card"]] };
@@ -230,7 +269,7 @@ async function notificationsView() {
   return h("div", { class: "card" }, h("div", { class: "row" }, cust, h("button", { class: "act", onclick: go }, "Show")), out);
 }
 
-const RENDER = { Orders: ordersView, Refunds: refundsView, Archive: archiveView, Inventory: inventoryView, Tickets: ticketsView, Notifications: notificationsView };
+const RENDER = { Orders: ordersView, Refunds: refundsView, Customers: customersView, Archive: archiveView, Inventory: inventoryView, Tickets: ticketsView, Notifications: notificationsView };
 
 // the lists refresh by themselves every 5 seconds, except while staff are using a dropdown or a field
 let refreshTimer = null;
