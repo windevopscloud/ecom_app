@@ -3,3 +3,4 @@ image:
   repository: ecom-cart
 env:
   REDIS_SECRET_NAME: ecom/dev/redis
+  CATALOG_URL: http://catalog:8080

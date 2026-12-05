@@ -4,7 +4,7 @@ The ecom services (Python, FastAPI). Infrastructure is in `aws_infra_ecom`.
 
 ```
 services/<name>/     app/main.py, requirements.txt, tests/    one folder per service
-libs/ecom_common/    shared app factory: /healthz, /readyz, JSON logs
+libs/ecom_common/    shared code: app factory (/healthz, /readyz, JSON logs, tracing, CORS), token claims, RabbitMQ events, datastore clients
 docker/Dockerfile    one Dockerfile for all services (--build-arg SERVICE=<name>)
 charts/service/      shared Helm chart: Deployment, Service, ServiceAccount, HPA
 deploy/values/       common.yaml plus one file per service (env holds the Secrets Manager names of its datastore logins)
@@ -38,6 +38,36 @@ Each service serves `/dbcheck` (inside the cluster only) that tests its configur
 Runner needs: Docker, AWS CLI, kubectl, helm, and access to the EKS cluster
 (check with `aws eks update-kubeconfig --name ecom-eks-cluster --region us-east-1 && kubectl get ns`).
 
+## What the services do
+| Service | API (all under `/api/<name>`) | Stores | Events (RabbitMQ exchange `ecom.events`) |
+|---|---|---|---|
+| catalog | products, categories (public read) | MongoDB, Redis cache | |
+| cart | the customer's cart | Redis | |
+| order | place order from the cart, my orders, staff: all orders and status | PostgreSQL, Cassandra history | publishes `order.created`, `order.paid`, `order.status`; consumes `payment.*`, `delivery.updated` |
+| payment | Stripe PaymentIntent, `POST /webhooks/stripe` (signature checked) | PostgreSQL | consumes `order.created`; publishes `payment.succeeded`, `payment.failed` |
+| inventory | staff: stock levels; internal reserve/release | PostgreSQL | |
+| delivery | customer timeline, staff status | Cassandra | consumes `order.paid`; publishes `delivery.updated` |
+| driver | staff: driver locations | Cassandra | |
+| notification | staff: history, send; logs one line per event (no real email yet) | MongoDB templates, Cassandra log | consumes order, payment and delivery events |
+| backoffice | staff tickets (complaints, returns, payment issues) and the admin UI at `/ui` | MongoDB | |
+
+Who may call what: API Gateway checks the Cognito token and scope; the service reads the claims (`ecom_common.auth`) to find the customer (`sub`)
+and to tell customer scopes (`ext-api/...`) from staff scopes (`int-api/...`). `/internal/*` (stock reserve) is not routed from outside.
+
+Flow: cart -> `POST /api/order` (stock reserved, `order.created`) -> payment row -> `POST /api/payment/<order>/intent` (Stripe) -> webhook
+`payment_intent.succeeded` -> `payment.succeeded` -> order is `paid`, `order.paid` -> delivery starts -> staff update the delivery -> order `delivered`.
+For a test without a browser: `POST /api/payment/<order>/pay-test` pays with Stripe's test card (only with test keys and `STRIPE_TEST_CONFIRM=true`).
+
+Stripe keys: Terraform creates the secret `ecom/dev/stripe` with placeholders; put the test keys in with `aws secretsmanager put-secret-value`.
+Stripe dashboard: webhook endpoint `https://extsvc-ecom.windevopscloud.com/webhooks/stripe`, events `payment_intent.succeeded` and `payment_intent.payment_failed`.
+
+## Admin UI
+`https://admin-ecom.windevopscloud.com` (served by the backoffice service at `/ui`, signs staff in with Cognito, calls `https://intsvc-ecom.windevopscloud.com`).
+Staff users come from the staff user pool (`staff1`, password in Secrets Manager `cognito/ecom-dev/test-users`).
+
+## Traces and logs
+Each service sends traces to Tempo (`OTEL_EXPORTER_OTLP_ENDPOINT` in `deploy/values/common.yaml`) and writes JSON logs with `trace_id`,
+which Alloy ships to Loki. In Grafana (grafana-ecom): Explore, Tempo for traces, Loki for logs.
+
 ## Not built yet
-Real routes in Istio to these services (they replace the smoke routes), per-service IAM and secrets from
-Secrets Manager, datastore and Kafka clients, the Stripe logic, and the two web UIs.
+Storefront web UI (ecom), real email/SMS sending, Kafka in the services, network policies, TLS between the Istio ingress gateway and the pods.

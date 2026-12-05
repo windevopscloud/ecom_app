@@ -1,10 +1,85 @@
-"""Email and SMS notifications (staff)."""
-from ecom_common import create_app
+"""Notifications. Listens to the events of the other services and writes one line per customer notification to Cassandra
+(notification_log). The subject comes from a template in MongoDB (templates collection; defaults are stored on first use).
+No email or SMS is sent yet: the status is "logged"; plugging in Amazon SES or SNS would go in send().
 
+  consumes order.created, order.paid, order.status, payment.failed, delivery.updated
+"""
+import logging
+import os
+
+from fastapi import Depends
+from pydantic import BaseModel
+
+from ecom_common import create_app
+from ecom_common.auth import staff
+from ecom_common.datastores import shared_cassandra, shared_mongo
+from ecom_common.events import start_consumer
+
+log = logging.getLogger("notification")
 app = create_app("notification")
+
+KEYSPACE = "ecom_notification"
+who = staff("int-api/notification.write")
+
+DEFAULT_TEMPLATES = {
+    "order.created": "We received your order #{order_id}",
+    "order.paid": "Payment received for order #{order_id}",
+    "order.status": "Your order #{order_id} is now {status}",
+    "payment.failed": "Payment for order #{order_id} failed, please try again",
+    "delivery.updated": "Delivery of order #{order_id}: {status}",
+}
+
+
+class Manual(BaseModel):
+    customer_id: str
+    subject: str
+
+
+def _templates():
+    col = shared_mongo()[os.getenv("MONGO_DB", "ecom_notification")]["templates"]
+    for key, text in DEFAULT_TEMPLATES.items():
+        col.update_one({"_id": key}, {"$setOnInsert": {"subject": text}}, upsert=True)
+    return col
+
+
+def send(customer_id: str, subject: str, channel: str = "email") -> None:
+    # a real sender (SES, SNS) would be called here; for now the notification is only logged
+    shared_cassandra(KEYSPACE).execute(
+        "insert into notification_log (customer_id, sent_at, channel, subject, status) values (%s, now(), %s, %s, 'logged')",
+        (customer_id, channel, subject),
+    )
+
+
+def _on_event(key: str, body: dict) -> None:
+    customer_id = body.get("customer_id")
+    if not customer_id:
+        return
+    doc = _templates().find_one({"_id": key})
+    template = doc["subject"] if doc else DEFAULT_TEMPLATES.get(key, key)
+    send(customer_id, template.format(**{"order_id": body.get("order_id", "?"), "status": body.get("status", "")}))
 
 
 @app.get("/api/notification")
 def root() -> dict:
-    # placeholder until the notification logic is built
     return {"service": "notification", "status": "ok"}
+
+
+@app.get("/api/notification/{customer_id}")
+def history(customer_id: str, limit: int = 20, _: dict = Depends(who)) -> list[dict]:
+    limit = max(1, min(limit, 100))
+    rows = shared_cassandra(KEYSPACE).execute(
+        "select channel, subject, status, toTimestamp(sent_at) from notification_log where customer_id = %s limit %s", (customer_id, limit)
+    )
+    return [{"channel": r[0], "subject": r[1], "status": r[2], "at": r[3].isoformat()} for r in rows]
+
+
+@app.post("/api/notification/send", status_code=201)
+def manual(body: Manual, _: dict = Depends(who)) -> dict:
+    send(body.customer_id, body.subject)
+    return {"sent": True}
+
+
+app.add_event_handler(
+    "startup",
+    lambda: start_consumer("notification.q", ["order.created", "order.paid", "order.status", "payment.failed", "delivery.updated"], _on_event),
+)

@@ -63,6 +63,13 @@ jobs:
               USE_TAG="$TAG"
             fi
             echo "== $S (tag $USE_TAG) =="
+            EXTRA=()
+            if [ "$S" = "backoffice" ]; then
+              # the admin UI needs the web client id of the staff Cognito pool (created by Terraform, stored in SSM)
+              CLIENT_ID=$(aws ssm get-parameter --name "/ecom-dev/cognito/staff/web-client-id" --region "$AWS_REGION" --query Parameter.Value --output text 2>/dev/null || true)
+              if [ -z "$CLIENT_ID" ] || [ "$CLIENT_ID" = "None" ]; then echo "WARNING: staff web client id not found in SSM, the admin UI sign-in will not work"; fi
+              EXTRA+=(--set-string "env.COGNITO_CLIENT_ID=${CLIENT_ID}")
+            fi
             helm upgrade --install "$S" charts/service \
               --namespace "$NAMESPACE" \
               -f deploy/values/common.yaml \
@@ -70,6 +77,7 @@ jobs:
               --set-string image.registry="$REGISTRY" \
               --set-string image.tag="$USE_TAG" \
               --set-string "serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::${ACCOUNT_ID}:role/${CLUSTER_NAME}-${S}" \
-              --wait --timeout 5m
+              "${EXTRA[@]}" \
+              --atomic --cleanup-on-fail --timeout 5m
           done
           kubectl -n "$NAMESPACE" get pods,hpa

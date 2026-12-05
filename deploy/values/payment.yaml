@@ -4,3 +4,6 @@ image:
 env:
   POSTGRES_SECRET_NAME: ecom/dev/postgres/payment
   RABBITMQ_SECRET_NAME: ecom/dev/rabbitmq/payment
+  STRIPE_SECRET_NAME: ecom/dev/stripe
+  # lets POST /api/payment/<order>/pay-test pay with Stripe's test card (refused for live keys); set to "false" to switch it off
+  STRIPE_TEST_CONFIRM: "true"

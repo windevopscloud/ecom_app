@@ -23,4 +23,5 @@ RUN useradd --system --uid 10001 --no-create-home app
 USER 10001
 
 EXPOSE 8080
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+# access lines are not written: the Istio ingress gateway already logs every request as JSON
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]

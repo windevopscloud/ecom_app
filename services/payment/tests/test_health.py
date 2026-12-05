@@ -11,5 +11,8 @@ def test_health() -> None:
 
 
 def test_root() -> None:
-    body = client.get("/api/payment").json()
-    assert body["service"] == "payment"
+    assert client.get("/api/payment").json()["service"] == "payment"
+
+
+def test_payment_needs_a_token() -> None:
+    assert client.get("/api/payment/1").status_code == 403

@@ -11,5 +11,8 @@ def test_health() -> None:
 
 
 def test_root() -> None:
-    body = client.get("/api/inventory").json()
-    assert body["service"] == "inventory"
+    assert client.get("/api/inventory").json()["service"] == "inventory"
+
+
+def test_protected_route_needs_a_staff_token() -> None:
+    assert client.get("/api/inventory/stock").status_code == 403

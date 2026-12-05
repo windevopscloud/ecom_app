@@ -1,18 +1,145 @@
-"""Payments with Stripe (test mode) and the Stripe webhook."""
-from fastapi import HTTPException
+"""Payments with Stripe (test mode).
+
+  order.created (event)  -> a payment row for the order, amount taken from the event (never from the browser)
+  POST /api/payment/{order_id}/intent  -> Stripe PaymentIntent, returns the client secret for Stripe.js
+  POST /webhooks/stripe  -> Stripe tells us the result; the signature is checked with the webhook secret
+  payment.succeeded / payment.failed (events) -> order and notification services
+
+The Stripe keys are in the Secrets Manager secret STRIPE_SECRET_NAME (secret_key, publishable_key, webhook_secret).
+While they still hold the placeholder the Stripe calls answer 503.
+"""
+import logging
+import os
+
+from fastapi import Depends, HTTPException, Request
 
 from ecom_common import create_app
+from ecom_common.auth import customer
+from ecom_common.datastores import postgres_connection
+from ecom_common.events import publish, start_consumer
+from ecom_common.secrets import get_json_secret
 
+log = logging.getLogger("payment")
 app = create_app("payment")
+
+who = customer("ext-api/payment.write")
+
+
+def _stripe():
+    """The stripe module with the secret key set, or 503 while the keys are still placeholders."""
+    import stripe
+
+    keys = get_json_secret(os.environ["STRIPE_SECRET_NAME"])
+    if not str(keys.get("secret_key", "")).startswith("sk_"):
+        raise HTTPException(status_code=503, detail="Stripe keys are not set yet")
+    stripe.api_key = keys["secret_key"]
+    return stripe, keys
+
+
+def _payment(order_id: int) -> dict | None:
+    with postgres_connection() as db:
+        r = db.execute(
+            "select id, order_id, customer_id, stripe_payment_id, status, amount_cents, currency from payments where order_id = %s", (order_id,)
+        ).fetchone()
+    if not r:
+        return None
+    return {"id": r[0], "order_id": r[1], "customer_id": r[2], "stripe_payment_id": r[3], "status": r[4], "amount_cents": r[5], "currency": r[6]}
+
+
+def _owned(order_id: int, c: dict) -> dict:
+    p = _payment(order_id)
+    if not p or p["customer_id"] != c["sub"]:
+        raise HTTPException(status_code=404, detail="payment not found")
+    return p
 
 
 @app.get("/api/payment")
 def root() -> dict:
-    # placeholder until the payment logic is built
     return {"service": "payment", "status": "ok"}
 
 
+@app.get("/api/payment/{order_id}")
+def get_payment(order_id: int, c: dict = Depends(who)) -> dict:
+    p = _owned(order_id, c)
+    return {k: p[k] for k in ("order_id", "status", "amount_cents", "currency")}
+
+
+@app.post("/api/payment/{order_id}/intent")
+def create_intent(order_id: int, c: dict = Depends(who)) -> dict:
+    p = _owned(order_id, c)
+    if p["status"] == "succeeded":
+        raise HTTPException(status_code=409, detail="already paid")
+    stripe, keys = _stripe()
+    # the idempotency key makes a repeated call return the same PaymentIntent
+    intent = stripe.PaymentIntent.create(
+        amount=p["amount_cents"], currency=p["currency"], automatic_payment_methods={"enabled": True, "allow_redirects": "never"},
+        metadata={"order_id": str(order_id)}, idempotency_key=f"order-{order_id}",
+    )
+    with postgres_connection() as db:
+        db.execute("update payments set stripe_payment_id = %s, updated_at = now() where order_id = %s", (intent["id"], order_id))
+        db.commit()
+    return {"order_id": order_id, "client_secret": intent["client_secret"], "publishable_key": keys.get("publishable_key")}
+
+
+@app.post("/api/payment/{order_id}/pay-test")
+def pay_with_test_card(order_id: int, c: dict = Depends(who)) -> dict:
+    """Test mode only: pays the order with Stripe's test card pm_card_visa, so the whole flow can be tried without a browser.
+    Switched on with STRIPE_TEST_CONFIRM=true and refused for a live key."""
+    if os.getenv("STRIPE_TEST_CONFIRM", "false").lower() != "true":
+        raise HTTPException(status_code=404, detail="not enabled")
+    p = _owned(order_id, c)
+    stripe, keys = _stripe()
+    if not keys["secret_key"].startswith("sk_test_"):
+        raise HTTPException(status_code=403, detail="test keys only")
+    if not p["stripe_payment_id"]:
+        create_intent(order_id, c)
+        p = _owned(order_id, c)
+    intent = stripe.PaymentIntent.confirm(p["stripe_payment_id"], payment_method="pm_card_visa", return_url="https://example.com/return")
+    return {"order_id": order_id, "stripe_status": intent["status"]}
+
+
 @app.post("/webhooks/stripe", include_in_schema=False)
-def stripe_webhook() -> dict:
-    # Stripe sends events here with no Cognito token; the signature check (STRIPE_WEBHOOK_SECRET) is added with the payment logic
-    raise HTTPException(status_code=501, detail="not implemented yet")
+async def stripe_webhook(request: Request) -> dict:
+    stripe, keys = _stripe()
+    payload = await request.body()
+    try:
+        event = stripe.Webhook.construct_event(payload, request.headers.get("stripe-signature", ""), keys["webhook_secret"])
+    except Exception:  # bad body or bad signature
+        log.warning("stripe webhook rejected: signature check failed")
+        raise HTTPException(status_code=400, detail="invalid signature")
+
+    with postgres_connection() as db:
+        first = db.execute(
+            "insert into stripe_events (event_id, type) values (%s, %s) on conflict (event_id) do nothing", (event["id"], event["type"])
+        ).rowcount
+        db.commit()
+    if not first:
+        return {"received": True, "duplicate": True}  # Stripe sends an event again when it did not get a 2xx
+
+    obj = event["data"]["object"]
+    if event["type"] in ("payment_intent.succeeded", "payment_intent.payment_failed"):
+        order_id = int(obj["metadata"]["order_id"])
+        ok = event["type"] == "payment_intent.succeeded"
+        with postgres_connection() as db:
+            db.execute(
+                "update payments set status = %s, stripe_payment_id = %s, updated_at = now() where order_id = %s",
+                ("succeeded" if ok else "failed", obj["id"], order_id),
+            )
+            db.commit()
+        p = _payment(order_id)
+        publish("payment.succeeded" if ok else "payment.failed", {
+            "order_id": order_id, "customer_id": p["customer_id"] if p else None, "amount_cents": obj.get("amount"),
+        })
+    return {"received": True}
+
+
+def _on_order_created(key: str, body: dict) -> None:
+    with postgres_connection() as db:
+        db.execute(
+            "insert into payments (order_id, customer_id, amount_cents, currency) values (%s, %s, %s, %s) on conflict (order_id) do nothing",
+            (body["order_id"], body["customer_id"], body["total_cents"], body.get("currency", "usd")),
+        )
+        db.commit()
+
+
+app.add_event_handler("startup", lambda: start_consumer("payment.q", ["order.created"], _on_order_created))

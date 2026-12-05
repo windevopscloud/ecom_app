@@ -11,5 +11,8 @@ def test_health() -> None:
 
 
 def test_root() -> None:
-    body = client.get("/api/driver").json()
-    assert body["service"] == "driver"
+    assert client.get("/api/driver").json()["service"] == "driver"
+
+
+def test_protected_route_needs_a_staff_token() -> None:
+    assert client.get("/api/driver/d1/location").status_code == 403

@@ -1,17 +1,29 @@
 """Datastore connections. Logins and CA certificates come from Secrets Manager; the secret name is given in an environment variable
 (MONGO_SECRET_NAME, REDIS_SECRET_NAME, RABBITMQ_SECRET_NAME, POSTGRES_SECRET_NAME, CASSANDRA_SECRET_NAME).
 Drivers are imported inside the functions: a service installs only the drivers it uses (its requirements.txt)."""
+import hashlib
 import os
 import ssl
 import tempfile
+import threading
 
 from ecom_common.secrets import get_json_secret
 
+_ca_files: dict[str, str] = {}
+_shared: dict[str, object] = {}
+_shared_lock = threading.Lock()
+
 
 def _ca_file(pem: str) -> str:
+    """One file per distinct certificate, not one per call."""
+    key = hashlib.sha256(pem.encode()).hexdigest()
+    path = _ca_files.get(key)
+    if path and os.path.exists(path):
+        return path
     f = tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False)
     f.write(pem)
     f.close()
+    _ca_files[key] = f.name
     return f.name
 
 
@@ -74,6 +86,34 @@ def cassandra_session(keyspace: str | None = None):
         connection_class=AsyncioConnection, connect_timeout=10,
     )
     return cluster.connect(keyspace) if keyspace else cluster.connect()
+
+
+# ---- clients kept for the life of the process (the request handlers use these) ----
+
+def _once(key: str, make):
+    with _shared_lock:
+        if key not in _shared:
+            _shared[key] = make()
+        return _shared[key]
+
+
+def shared_mongo():
+    return _once("mongo", mongo_client)
+
+
+def shared_redis():
+    return _once("redis", redis_client)
+
+
+def shared_cassandra(keyspace: str):
+    return _once(f"cassandra:{keyspace}", lambda: cassandra_session(keyspace))
+
+
+def reset_shared(prefix: str = "") -> None:
+    """Drop cached clients (after a connection error) so the next call connects again."""
+    with _shared_lock:
+        for k in [k for k in _shared if k.startswith(prefix)]:
+            _shared.pop(k, None)
 
 
 # ---- connection tests used by /dbcheck ----

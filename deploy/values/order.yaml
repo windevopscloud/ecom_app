@@ -6,3 +6,4 @@ env:
   RABBITMQ_SECRET_NAME: ecom/dev/rabbitmq/order
   CASSANDRA_SECRET_NAME: ecom/dev/cassandra/order
   REDIS_SECRET_NAME: ecom/dev/redis
+  INVENTORY_URL: http://inventory:8080

@@ -10,6 +10,5 @@ def test_health() -> None:
     assert client.get("/readyz").json() == {"status": "ready"}
 
 
-def test_root() -> None:
-    body = client.get("/api/cart").json()
-    assert body["service"] == "cart"
+def test_cart_needs_a_customer_token() -> None:
+    assert client.get("/api/cart").status_code == 403

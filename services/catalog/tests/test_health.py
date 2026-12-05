@@ -11,5 +11,4 @@ def test_health() -> None:
 
 
 def test_root() -> None:
-    body = client.get("/api/catalog").json()
-    assert body["service"] == "catalog"
+    assert client.get("/api/catalog").json()["service"] == "catalog"

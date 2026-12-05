@@ -1,6 +1,10 @@
-# Backoffice console API: complaints, returns, payment issues (staff)
+# Backoffice console API (complaints, returns, payment issues) and the admin UI (/ui) for staff
 image:
   repository: ecom-backoffice
 env:
   MONGO_SECRET_NAME: ecom/dev/mongo/backoffice
   MONGO_DB: ecom_backoffice
+  # admin UI sign-in: Cognito staff pool domain and the staff API. The client id comes from SSM (deploy workflow)
+  COGNITO_DOMAIN: intauth-ecom.windevopscloud.com
+  API_BASE: https://intsvc-ecom.windevopscloud.com
+  COGNITO_SCOPES: openid int-api/backoffice.write int-api/inventory.write int-api/order.write int-api/delivery.write int-api/driver.write int-api/notification.write

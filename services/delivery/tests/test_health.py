@@ -11,5 +11,8 @@ def test_health() -> None:
 
 
 def test_root() -> None:
-    body = client.get("/api/delivery").json()
-    assert body["service"] == "delivery"
+    assert client.get("/api/delivery").json()["service"] == "delivery"
+
+
+def test_timeline_needs_a_token() -> None:
+    assert client.get("/api/delivery/1").status_code == 403
