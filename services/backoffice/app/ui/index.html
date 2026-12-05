@@ -138,17 +138,18 @@ async function ordersView() {
   if (!rows.length) return h("div", { class: "card muted" }, "No active orders. Finished orders are in the Archive tab.");
   const body = h("tbody");
   for (const o of rows) {
-    const later = { paid: ["packed", "shipped", "delivered", "cancelled"], packed: ["shipped", "delivered", "cancelled"], shipped: ["delivered", "cancelled"] }[o.status] || ["cancelled"];  // only the steps ahead
-    const sel = h("select", {}, later.map((s) => h("option", { value: s }, s)));
+    // the order follows the delivery by itself (packed, shipped, delivered): the only thing staff do by hand is cancel an order that has not left yet
+    const cancel = h("button", { class: "act", onclick: async () => {
+      if (!confirm("Cancel order #" + o.id + "?")) return;
+      try { await api("POST", `/api/order/${o.id}/status`, { status: "cancelled" }); say("Order #" + o.id + " is cancelled"); show(); } catch (e) { say(e.message, "err"); }
+    } }, "Cancel order");
     body.append(h("tr", {},
       h("td", {}, "#" + o.id), h("td", {}, placed(o.created_at)), h("td", {}, who(o)), h("td", {}, o.status), h("td", {}, money(o.total_cents) + " " + o.currency),
       h("td", {}, itemLines(o.items)),
-      h("td", {}, ["paid", "packed", "shipped"].includes(o.status) ? h("div", {}, sel, " ", h("button", { class: "act", onclick: async () => {
-        try { await api("POST", `/api/order/${o.id}/status`, { status: sel.value }); say("Order #" + o.id + " is now " + sel.value); show(); } catch (e) { say(e.message, "err"); }
-      } }, "Set")) : h("span", { class: "muted" }, "waiting for payment")),
+      h("td", {}, ["paid", "packed"].includes(o.status) ? cancel : h("span", { class: "muted" }, o.status === "shipped" ? "on its way" : "waiting for payment")),
       h("td", {}, ["paid", "packed", "shipped"].includes(o.status) ? deliveryControl(o.id) : h("span", { class: "muted" }, "starts when paid"))));
   }
-  return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Placed", "Customer", "Status", "Total", "Items", "Change status", "Delivery"].map((t) => h("th", {}, t)))), body));
+  return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Placed", "Customer", "Status", "Total", "Items", "Action", "Delivery"].map((t) => h("th", {}, t)))), body));
 }
 
 // finished orders and finished refunds, read only
