@@ -145,7 +145,7 @@ MAX_ADDRESSES = 10
 
 
 class Address(BaseModel):
-    label: str = Field(min_length=1, max_length=20)
+    label: str = Field(default="Address", min_length=1, max_length=20)
     full_name: str = Field(min_length=2, max_length=80)
     mobile: str = Field(pattern=r"^5[024568]\d{7}$")  # the 9 digits after +971
     emirate: EMIRATES

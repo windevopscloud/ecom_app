@@ -68,7 +68,9 @@
   .cpbox p { margin:0 0 8px; }
   .mob { display:flex; align-items:center; gap:0; }
   .mob .cc { padding:8px 10px; border:1px solid var(--line); border-right:0; border-radius:8px 0 0 8px; background:var(--bg); color:var(--muted); white-space:nowrap; }
-  .mob input { flex:1; border-radius:0 8px 8px 0; }
+  .mob input { flex:1 1 auto; width:auto; border-radius:0 8px 8px 0; }
+  .fld, .grid2 input, .grid2 select, .card .fld { display:block; width:100%; box-sizing:border-box; min-height:40px; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .mob .fld { width:auto; border-radius:0 8px 8px 0; }
   .thumbwrap { position:relative; }
   .heart { position:absolute; top:8px; right:8px; width:34px; height:34px; border-radius:50%; border:0; background:rgba(255,255,255,.92); color:#555; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; padding:0; }
   .heart svg { width:18px; height:18px; }
@@ -687,7 +689,7 @@ async function refundView(orderId) {
 const EMIRATES = ["Abu Dhabi", "Dubai", "Sharjah", "Ajman", "Umm Al Quwain", "Ras Al Khaimah", "Fujairah"];
 const listAddresses = async () => (await api("GET", "/api/cart/addresses")).addresses;
 function addressText(a) {
-  return h("div", {}, h("div", {}, h("strong", {}, a.full_name), " ", h("span", { class: "tag" }, a.label), a.is_default ? [" ", h("span", { class: "tag ok" }, "default")] : null),
+  return h("div", {}, h("div", {}, h("strong", {}, a.full_name), " ", a.label && a.label !== "Address" ? h("span", { class: "tag" }, a.label) : null, a.is_default ? [" ", h("span", { class: "tag ok" }, "default")] : null),
     h("div", { class: "muted small" }, "+971 " + uaeFormat(a.mobile)),
     h("div", { class: "small" }, [a.building, a.street, a.area, a.emirate].join(", ")),
     a.landmark ? h("div", { class: "muted small" }, "Near " + a.landmark) : null);
@@ -696,28 +698,27 @@ function addressForm(init, onSave, onCancel) {  // the same form for a new addre
   const u = me() || {};
   const a = init || { label: "Home", full_name: [u.given_name, u.family_name].filter(Boolean).join(" "), mobile: uaeDigits(u.phone_number || ""), emirate: "Dubai", area: "", street: "", building: "", landmark: "" };
   const err = h("div", {});
-  const inp = (id, label, val, attrs) => [h("label", { for: id }, label), h("input", { id, value: val || "", ...attrs })];
-  const emirate = h("select", { id: "ad_emirate" }, EMIRATES.map((e) => h("option", { value: e, ...(e === a.emirate ? { selected: true } : {}) }, e)));
+  const inp = (id, label, val, attrs) => [h("label", { for: id }, label), h("input", { id, class: "fld", value: val || "", ...attrs })];
+  const emirate = h("select", { id: "addr_emirate", class: "fld" }, EMIRATES.map((e) => h("option", { value: e, ...(e === a.emirate ? { selected: true } : {}) }, e)));
   emirate.value = a.emirate;
-  const label = h("select", { id: "ad_label" }, ["Home", "Work", "Other"].map((l) => h("option", { value: l }, l)));
-  label.value = a.label;
-  const mobile = h("input", { id: "ad_mobile", type: "tel", inputmode: "numeric", maxlength: "12", placeholder: "50 123 4567", value: uaeFormat(a.mobile), oninput: (e) => { e.target.value = uaeFormat(e.target.value); } });
+  const mobile = h("input", { id: "addr_mobile", class: "fld", type: "tel", inputmode: "numeric", maxlength: "12", placeholder: "50 123 4567", value: uaeFormat(a.mobile), oninput: (e) => { e.target.value = uaeFormat(e.target.value); } });
   const save = h("button", { class: "act", style: "margin-top:14px" }, "Save address");
   const form = h("div", { class: "card", style: "max-width:620px" },
     h("div", { class: "grid2" },
-      h("div", {}, ...inp("ad_name", "Full name", a.full_name, { maxlength: "80", autocomplete: "name" })),
-      h("div", {}, h("label", { for: "ad_mobile" }, "UAE mobile number"), h("div", { class: "mob" }, h("span", { class: "cc" }, "+971"), mobile)),
-      h("div", {}, h("label", { for: "ad_emirate" }, "Emirate"), emirate),
-      h("div", {}, ...inp("ad_area", "Area", a.area, { maxlength: "80", placeholder: "for example Al Barsha" })),
-      h("div", {}, ...inp("ad_street", "Street", a.street, { maxlength: "120" })),
-      h("div", {}, ...inp("ad_building", "Building, villa or flat", a.building, { maxlength: "80" }))),
-    ...inp("ad_landmark", "Landmark (optional)", a.landmark, { maxlength: "120" }),
-    h("label", { for: "ad_label" }, "Save as"), label,
+      h("div", {}, ...inp("addr_name", "Full name", a.full_name, { maxlength: "80", autocomplete: "name" })),
+      h("div", {}, h("label", { for: "addr_mobile" }, "UAE mobile number"), h("div", { class: "mob" }, h("span", { class: "cc" }, "+971"), mobile)),
+      h("div", {}, h("label", { for: "addr_emirate" }, "Emirate"), emirate),
+      h("div", {}, ...inp("addr_area", "Area (for example Al Barsha)", a.area, { maxlength: "80" })),
+      h("div", {}, ...inp("addr_street", "Street", a.street, { maxlength: "120" })),
+      h("div", {}, ...inp("addr_building", "Building, villa or flat", a.building, { maxlength: "80" }))),
+    ...inp("addr_landmark", "Landmark (optional)", a.landmark, { maxlength: "120" }),
+    ...inp("addr_label", "Address name", a.label && a.label !== "Address" ? a.label : "Home", { maxlength: "20", placeholder: "for example Home or Office" }),
+    h("div", { class: "row", style: "margin-top:6px" }, ["Home", "Office"].map((n) => h("button", { class: "chip", type: "button", onclick: () => { $("addr_label").value = n; } }, n))),
     h("div", { class: "row" }, save, onCancel ? h("button", { class: "ghost", style: "margin-top:14px", onclick: onCancel }, "Cancel") : null), err);
   save.onclick = () => act(async () => {
     const v = (id) => $(id).value.trim();
-    const body = { label: v("ad_label"), full_name: v("ad_name"), mobile: uaeDigits(v("ad_mobile")), emirate: $("ad_emirate").value, area: v("ad_area"), street: v("ad_street"), building: v("ad_building"), landmark: v("ad_landmark") || null };
-    const bad = body.full_name.length < 2 ? "Type the full name" : !/^5[024568]\d{7}$/.test(body.mobile) ? "Enter a valid UAE mobile, like 50 123 4567"
+    const body = { label: v("addr_label"), full_name: v("addr_name"), mobile: uaeDigits(v("addr_mobile")), emirate: $("addr_emirate").value, area: v("addr_area"), street: v("addr_street"), building: v("addr_building"), landmark: v("addr_landmark") || null };
+    const bad = !body.label ? "Type a name for this address, like Home or Office" : body.full_name.length < 2 ? "Type the full name" : !/^5[024568]\d{7}$/.test(body.mobile) ? "Enter a valid UAE mobile, like 50 123 4567"
       : !body.area ? "Type the area" : !body.street ? "Type the street" : !body.building ? "Type the building, villa or flat" : "";
     if (bad) { err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, bad)); return; }
     await onSave(body);
@@ -735,7 +736,7 @@ async function addressesView() {
         addressForm(cur, async (body) => { if (cur) await api("PUT", "/api/cart/addresses/" + cur.id, body); else await api("POST", "/api/cart/addresses", body); draw(); }, () => draw()));
       return;
     }
-    box.replaceChildren(h("div", { class: "row between" }, h("h2", {}, "My addresses"), h("button", { class: "act", onclick: () => draw("new") }, "Add address")),
+    box.replaceChildren(h("div", { class: "row between" }, h("h2", {}, "My addresses"), list.length ? h("button", { class: "act", onclick: () => draw("new") }, "Add address") : null),
       ...(list.length ? list.map((a) => h("div", { class: "addr" }, h("div", { class: "body" }, addressText(a),
         h("div", { class: "acts" },
           h("button", { class: "link small", onclick: () => draw({ edit: a.id }) }, "Edit"),
