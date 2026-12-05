@@ -8,5 +8,6 @@ env:
   REDIS_SECRET_NAME: ecom/dev/redis
   INVENTORY_URL: http://inventory:8080
   PAYMENT_URL: http://payment:8080
+  CATALOG_URL: http://catalog:8080  # product names and categories in the staff lists
   REFUND_WINDOW_HOURS: "24"
   NON_REFUNDABLE_PRODUCTS: sku-1005  # hygiene items (socks) cannot be refunded; comma separated

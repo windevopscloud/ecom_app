@@ -106,6 +106,9 @@ async function api(method, path, body) {
   return data;
 }
 const money = (c) => (c / 100).toFixed(2);
+// one line per item: quantity, product name, then sku and category in grey
+const itemLines = (items) => h("div", {}, (items || []).map((i) => h("div", {}, i.quantity + " x " + (i.name || i.product_id),
+  h("span", { class: "muted", style: "font-size:12px" }, "  " + i.product_id + (i.category ? " · " + i.category : "")))));
 
 // ---- views ----
 const DELIVERY_STATUSES = ["awaiting_pickup", "picked_up", "out_for_delivery", "delivered", "failed"];
@@ -127,11 +130,11 @@ async function ordersView() {
     const sel = h("select", {}, ["packed", "shipped", "delivered", "cancelled"].map((s) => h("option", { value: s }, s)));
     body.append(h("tr", {},
       h("td", {}, "#" + o.id), h("td", {}, o.customer_id.slice(0, 8)), h("td", {}, o.status), h("td", {}, money(o.total_cents) + " " + o.currency),
-      h("td", {}, o.items.map((i) => `${i.quantity} x ${i.product_id}`).join(", ")),
+      h("td", {}, itemLines(o.items)),
       h("td", {}, sel, " ", h("button", { class: "act", onclick: async () => {
         try { await api("POST", `/api/order/${o.id}/status`, { status: sel.value }); say("Order #" + o.id + " is now " + sel.value); show(); } catch (e) { say(e.message, "err"); }
       } }, "Set")),
-      h("td", {}, o.status === "paid" || o.status === "delivered" ? deliveryControl(o.id) : h("span", { class: "muted" }, "starts when paid"))));
+      h("td", {}, ["paid", "packed", "shipped", "delivered"].includes(o.status) ? deliveryControl(o.id) : h("span", { class: "muted" }, "starts when paid"))));
   }
   return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Customer", "Status", "Total", "Items", "Change status", "Delivery"].map((t) => h("th", {}, t)))), body));
 }
@@ -146,7 +149,7 @@ async function refundsView() {
       try { await api("POST", `/api/order/${o.id}/refund/${r.id}/status`, { status: st }); say(`Refund of order #${o.id}: ${st}`); show(); } catch (e) { say(e.message, "err"); }
     } }, label));
     body.append(h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, o.customer_id.slice(0, 8)),
-      h("td", {}, r.items.map((i) => `${i.quantity} x ${i.product_id}`).join(", ")), h("td", {}, money(r.amount_cents)),
+      h("td", {}, itemLines(r.items.map((i) => ({ ...(o.items.find((x) => x.product_id === i.product_id) || {}), ...i })))), h("td", {}, money(r.amount_cents)),
       h("td", {}, r.reason + (r.note ? " - " + r.note : "")), h("td", {}, new Date(r.requested_at).toLocaleString()), h("td", {}, r.status), h("td", {}, acts.length ? acts : h("span", { class: "muted" }, "done"))));
   }
   if (!body.children.length) return h("div", { class: "card muted" }, "No refund requests.");

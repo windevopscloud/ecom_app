@@ -283,7 +283,7 @@ async function idp(target, body) {  // Cognito sign-up API
     body: JSON.stringify(body),
   });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.message || d.__type || "request failed");
+  if (!r.ok) { const e = new Error(d.message || d.__type || "request failed"); e.type = String(d.__type || "").split("#").pop(); throw e; }
   return d;
 }
 let productCache = null;
@@ -542,7 +542,7 @@ function qtyControlFor(i) {  // like qtyControl, but the whole cart page is draw
 async function payView(orderId) {
   try { await products(); } catch (e) { /* names fall back to the product id */ }
   const o = await api("GET", "/api/order/" + orderId);
-  if (o.status === "paid" || o.status === "delivered") { go("/order/" + orderId); return null; }
+  if (["paid", "packed", "shipped", "delivered"].includes(o.status)) { go("/order/" + orderId); return null; }
   if (o.status !== "created") return h("div", { class: "card" }, h("p", {}, "Order #" + (o.number || orderId) + " is " + nice(o.status) + " and cannot be paid."), link("/cart", {}, "Back to cart"));
   const name = h("input", { placeholder: "Name on card", autocomplete: "cc-name" });
   const prefill = me(); if (prefill) name.value = [prefill.given_name, prefill.family_name].filter(Boolean).join(" ");
@@ -611,11 +611,12 @@ async function orderView(orderId) {
           itemsList(o),
           h("div", { style: "margin-top:10px" }), summaryTable({ ...o, tax_percent: 0, coupon: o.coupon_code }),
           o.status === "created" ? h("button", { class: "act", style: "width:100%;margin-top:14px", onclick: () => go("/pay/" + o.id) }, "Pay now") : null))));
-    return o.status;
+    const openRefund = (o.refunds || []).some((r) => !["refunded", "rejected"].includes(r.status));
+    return !(["cancelled", "rejected"].includes(o.status) || (o.status === "delivered" && !openRefund));
   };
   const first = await draw();
-  if (!["delivered", "cancelled", "rejected"].includes(first)) {
-    const t = setInterval(() => { draw().then((s) => { if (["delivered", "cancelled", "rejected"].includes(s)) clearInterval(t); }).catch(() => {}); }, 5000);
+  if (first) {
+    const t = setInterval(() => { draw().then((more) => { if (!more) clearInterval(t); }).catch(() => {}); }, 5000);
     timers.push(t);
   }
   return box;
@@ -923,7 +924,7 @@ function registerView() {
       h("div", { class: "muted small" }, "At least 8 characters with an upper case letter, a lower case letter, a number and a symbol."),
       ...f("r_pw2", "Repeat password", { type: "password", autocomplete: "new-password" }),
       submit, err,
-      h("p", { class: "muted small" }, "Already have an account? ", h("button", { class: "link", onclick: () => startLogin(returnTo()) }, "Sign in")));
+      h("p", { class: "muted small" }, "Already have an account? ", h("button", { class: "link", onclick: () => startLogin(returnTo()) }, "Sign in"), " or ", h("button", { class: "link", onclick: () => go("/forgot") }, "reset your password")));
     submit.onclick = () => act(async () => {
       const v = (id) => $(id).value.trim();
       const first = v("r_first"), last = v("r_last"), mobile = uaeDigits(v("r_mobile")), email = v("r_email").toLowerCase(), pw = $("r_pw").value;
@@ -936,7 +937,20 @@ function registerView() {
       try {
         await idp("SignUp", { ClientId: cfg.client_id, Username: email, Password: pw, UserAttributes: [
           { Name: "email", Value: email }, { Name: "given_name", Value: first }, { Name: "family_name", Value: last }, { Name: "phone_number", Value: "+971" + mobile } ] });
-      } catch (e) { submit.disabled = false; err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, e.message)); return; }
+      } catch (e) {
+        submit.disabled = false;
+        if (e.type === "UsernameExistsException") {
+          err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, "This e-mail is already registered.",
+            h("div", { style: "margin-top:8px;display:flex;gap:8px;flex-wrap:wrap" },
+              h("button", { class: "act", onclick: () => startLogin(returnTo()) }, "Sign in"),
+              h("button", { class: "ghost", onclick: () => go("/forgot") }, "Reset password"),
+              h("button", { class: "link", onclick: () => act(async () => {
+                try { await idp("ResendConfirmationCode", { ClientId: cfg.client_id, Username: email }); verify(email, "Your e-mail was not verified yet. A new code is on its way."); }
+                catch (x) { err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, "This e-mail is already registered and verified. Sign in or reset your password.")); }
+              }) }, "E-mail not verified? Send the code again"))));
+        } else err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, e.message));
+        return;
+      }
       verify(email);
     });
   };
@@ -958,6 +972,56 @@ function registerView() {
     });
   };
   form();
+  return box;
+}
+
+function forgotView() {
+  if (token()) return h("div", { class: "card center" }, h("p", {}, "You are signed in. Change your password from your profile."), h("button", { class: "act", onclick: () => go("/") }, "Home"));
+  const box = h("div", { class: "card", style: "max-width:520px;margin:0 auto" });
+  const back = () => startLogin(sessionStorage.getItem("return_to") || "/");
+  const ask = () => {
+    const err = h("div", {});
+    const email = h("input", { id: "f_email", type: "email", autocomplete: "email", placeholder: "name@company.com" });
+    const go_ = h("button", { class: "act", style: "width:100%;margin-top:16px" }, "Send code");
+    box.replaceChildren(h("h2", {}, "Reset your password"), h("p", { class: "muted small" }, "Type the e-mail you registered with. We send a code to it."),
+      h("label", { for: "f_email" }, "E-mail"), email, go_, err,
+      h("p", { class: "muted small" }, h("button", { class: "link", onclick: back }, "Back to sign in")));
+    go_.onclick = () => act(async () => {
+      const em = email.value.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, "Type a valid e-mail address")); return; }
+      go_.disabled = true;
+      try { await idp("ForgotPassword", { ClientId: cfg.client_id, Username: em }); }
+      catch (e) {
+        go_.disabled = false;
+        const m = e.type === "UserNotFoundException" ? h("span", {}, "No account found for this e-mail. ", h("button", { class: "link", onclick: () => go("/register") }, "Create an account"))
+          : e.type === "InvalidParameterException" ? "This account has no verified e-mail yet. Register again to get a new code."
+          : e.type === "LimitExceededException" ? "Too many tries. Wait a few minutes and try again." : e.message;
+        err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, m)); return;
+      }
+      setNew(em);
+    });
+  };
+  const setNew = (em) => {
+    const err = h("div", {});
+    const code = h("input", { id: "f_code", inputmode: "numeric", autocomplete: "one-time-code", placeholder: "6-digit code", maxlength: "10" });
+    const pw = h("input", { id: "f_pw", type: "password", autocomplete: "new-password" });
+    const pw2 = h("input", { id: "f_pw2", type: "password", autocomplete: "new-password" });
+    const go_ = h("button", { class: "act", style: "width:100%;margin-top:16px" }, "Change password");
+    box.replaceChildren(h("h2", {}, "Check your e-mail"), h("p", {}, "We sent a code to ", h("strong", {}, em), ". Type it with your new password."),
+      h("label", { for: "f_code" }, "Verification code"), code,
+      h("label", { for: "f_pw" }, "New password"), pw,
+      h("div", { class: "muted small" }, "At least 8 characters with an upper case letter, a lower case letter, a number and a symbol."),
+      h("label", { for: "f_pw2" }, "Repeat new password"), pw2, go_, err);
+    go_.onclick = () => act(async () => {
+      const bad = !code.value.trim() ? "Type the code from the e-mail" : pw.value.length < 8 ? "The password needs at least 8 characters" : pw.value !== pw2.value ? "The passwords are not the same" : "";
+      if (bad) { err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, bad)); return; }
+      go_.disabled = true;
+      try { await idp("ConfirmForgotPassword", { ClientId: cfg.client_id, Username: em, ConfirmationCode: code.value.trim(), Password: pw.value }); }
+      catch (e) { go_.disabled = false; err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, e.message)); return; }
+      box.replaceChildren(h("h2", {}, "Password changed"), h("p", {}, "Sign in with your new password."), h("button", { class: "act", onclick: back }, "Sign in"));
+    });
+  };
+  ask();
   return box;
 }
 
@@ -986,6 +1050,7 @@ async function render() {
     else if (path === "/addresses") el = await addressesView();
     else if (path === "/checkout") el = await checkoutView();
     else if (path === "/register") el = registerView();
+    else if (path === "/forgot") el = forgotView();
     else el = h("div", { class: "card center" }, h("h3", {}, "Page not found"), h("button", { class: "act", onclick: () => go("/") }, "Home"));
   } catch (e) {
     el = e instanceof NeedLogin ? authPrompt(path, "Sign in to continue") : h("div", { class: "msg err" }, e.message || String(e));

@@ -27,6 +27,8 @@ app = create_app("order")
 INVENTORY_URL = os.getenv("INVENTORY_URL", "http://inventory:8080")
 KEYSPACE = "ecom_order"
 PAYMENT_URL = os.getenv("PAYMENT_URL", "http://payment:8080")
+CATALOG_URL = os.getenv("CATALOG_URL", "http://catalog:8080")
+_product_info: dict[str, tuple[float, dict]] = {}  # product id -> (time, {name, category}), a short in-process cache for the staff lists
 REFUND_WINDOW_HOURS = int(os.getenv("REFUND_WINDOW_HOURS", "24"))  # a delivered order can be refunded this long after delivery
 NON_REFUNDABLE = {p.strip() for p in os.getenv("NON_REFUNDABLE_PRODUCTS", "").split(",") if p.strip()}  # for example hygiene items
 
@@ -35,6 +37,8 @@ any_scope = customer_or_staff("ext-api/order.write", "int-api/order.write")
 staff_scope = staff("int-api/order.write")
 
 STAFF_STATUSES = {"packed", "shipped", "delivered", "cancelled"}
+DELIVERY_TO_ORDER = {"awaiting_pickup": "packed", "picked_up": "shipped", "out_for_delivery": "shipped", "delivered": "delivered"}
+FORWARD_FROM = {"packed": ["paid"], "shipped": ["paid", "packed"], "delivered": ["paid", "packed", "shipped"]}
 # an order the customer has not paid for stays out of My orders: its items are still in the cart, to buy or remove
 UNPAID_STATUSES = ("pending", "created", "rejected", "abandoned")
 
@@ -162,6 +166,27 @@ def place_order(body: PlaceOrder, c: dict = Depends(place_scope)) -> dict:
         return _order(db, order_id)
 
 
+def _product(pid: str) -> dict:
+    """Name and category of a product for the staff lists. A catalog that cannot be reached only leaves them empty."""
+    import time
+    hit = _product_info.get(pid)
+    if hit and time.time() - hit[0] < 300:
+        return hit[1]
+    try:
+        r = httpx.get(f"{CATALOG_URL}/api/catalog/products/{pid}", timeout=3)
+        info = {"name": r.json().get("name"), "category": r.json().get("category")} if r.status_code == 200 else {"name": None, "category": None}
+    except Exception:
+        return {"name": None, "category": None}
+    _product_info[pid] = (time.time(), info)
+    return info
+
+
+def _with_names(o: dict) -> dict:
+    for i in o.get("items") or []:
+        i.update(_product(i["product_id"]))
+    return o
+
+
 @app.get("/api/order/all")
 def all_orders(status: str | None = None, _: dict = Depends(staff_scope)) -> list[dict]:
     with postgres_connection() as db:
@@ -169,7 +194,8 @@ def all_orders(status: str | None = None, _: dict = Depends(staff_scope)) -> lis
             ids = [r[0] for r in db.execute("select id from orders where status = %s order by id desc limit 100", (status,)).fetchall()]
         else:
             ids = [r[0] for r in db.execute("select id from orders order by id desc limit 100").fetchall()]
-        return [_order(db, i) for i in ids]
+        orders = [_order(db, i) for i in ids]
+    return [_with_names(o) for o in orders]
 
 
 class RefundItem(BaseModel):
@@ -325,9 +351,18 @@ def _on_event(key: str, body: dict) -> None:
             publish("order.paid", {"order_id": order_id, "customer_id": o["customer_id"], "total_cents": o["total_cents"]})
     elif key == "payment.failed":
         _event(order_id, "payment_failed", {})
-    elif key == "delivery.updated" and body.get("status") == "delivered":
-        _set_status(order_id, "delivered")
-        _event(order_id, "delivered", {})
+    elif key == "delivery.updated" and body.get("status") in DELIVERY_TO_ORDER:
+        # the order follows the delivery by itself: awaiting pickup = packed, picked up / out for delivery = shipped, delivered = delivered.
+        # It only moves forward, so a late or repeated message never undoes a later status (or a cancelled order).
+        new = DELIVERY_TO_ORDER[body["status"]]
+        with postgres_connection() as db:
+            cur = db.execute(
+                "update orders set status = %s, updated_at = now(), delivered_at = case when %s = 'delivered' then coalesce(delivered_at, now()) else delivered_at end "
+                "where id = %s and status = any(%s)", (new, new, order_id, FORWARD_FROM[new]))
+            db.commit()
+            changed = cur.rowcount
+        if changed:
+            _event(order_id, new, {"by": "delivery"})
 
 
 def _start() -> None:
