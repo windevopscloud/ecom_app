@@ -640,6 +640,7 @@ async function ordersView() {
 const refundShare = (o, i, qty) => (o.subtotal_cents > 0 ? Math.round(qty * i.price_cents / o.subtotal_cents * (o.subtotal_cents - o.discount_cents + o.tax_cents)) : 0);
 function refundBanner(o) {
   if (o.status !== "delivered" || !o.refund_window_ends) return [];
+  if (!o.items.some((i) => i.refundable && i.quantity - i.refund_qty > 0)) return [];  // nothing left that can be refunded: no window message
   const ms = new Date(o.refund_window_ends) - Date.now();
   if (o.refund_open && ms > 0) return [h("div", { class: "msg warn" }, `Refund window open: ${ms >= 3600000 ? Math.floor(ms / 3600000) + " h " : ""}${Math.max(1, Math.ceil((ms % 3600000) / 60000))} min left. Refunds take up to 5 business days.`)];
   return [];  // closed: the Refund buttons are greyed out, no message
@@ -649,7 +650,7 @@ function itemsList(o) {  // the order's items, each with its refund button or re
     const delivered = o.status === "delivered";
     const rf = [...o.refunds].reverse().find((r) => r.status !== "rejected" && r.items.some((x) => x.product_id === i.product_id));
     const line = rf ? rf.items.find((x) => x.product_id === i.product_id) : null;
-    const side = !delivered ? null : !i.refundable ? h("span", { class: "tag" }, "not eligible")
+    const side = !delivered ? null : !i.refundable ? h("span", { class: "tag", style: "white-space:nowrap" }, "Refund not eligible")
       : rf && rf.status === "refunded" ? h("span", { class: "tag ok" }, "refunded " + money(line.amount_cents)) : rf ? h("span", { class: "tag warn" }, "refund " + rf.status) : null;
     const btn = delivered && i.refundable && i.quantity - i.refund_qty > 0
       ? h("button", { class: "ghost small", disabled: !o.refund_open, onclick: () => go(`/order/${o.id}/refund?item=${encodeURIComponent(i.product_id)}`) }, "Refund") : null;
