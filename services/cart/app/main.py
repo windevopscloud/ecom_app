@@ -4,6 +4,8 @@ client. The cart view carries the price breakdown (subtotal, coupon discount, sh
 import json
 import logging
 import os
+import uuid
+from typing import Literal
 
 import httpx
 from fastapi import Depends, HTTPException
@@ -135,3 +137,83 @@ def add_wish(product_id: str, c: dict = Depends(who)) -> dict:
 def remove_wish(product_id: str, c: dict = Depends(who)) -> dict:
     shared_redis().srem(_wish_key(c), product_id)
     return get_wishlist(c)
+
+
+# ---- delivery addresses (Redis hash addr:<customer id>, field = address id, value = JSON; string addr:<customer id>:default) ----
+EMIRATES = Literal["Abu Dhabi", "Dubai", "Sharjah", "Ajman", "Umm Al Quwain", "Ras Al Khaimah", "Fujairah"]
+MAX_ADDRESSES = 10
+
+
+class Address(BaseModel):
+    label: str = Field(min_length=1, max_length=20)
+    full_name: str = Field(min_length=2, max_length=80)
+    mobile: str = Field(pattern=r"^5[024568]\d{7}$")  # the 9 digits after +971
+    emirate: EMIRATES
+    area: str = Field(min_length=1, max_length=80)
+    street: str = Field(min_length=1, max_length=120)
+    building: str = Field(min_length=1, max_length=80)  # building, villa or flat
+    landmark: str | None = Field(default=None, max_length=120)
+
+
+def _addr_key(c: dict) -> str:
+    return f"addr:{c['sub']}"
+
+
+def _addr_default_key(c: dict) -> str:
+    return f"addr:{c['sub']}:default"
+
+
+def _addresses(c: dict) -> dict:
+    redis = shared_redis()
+    default = _text(redis.get(_addr_default_key(c)))
+    rows = [json.loads(v) for v in redis.hvals(_addr_key(c))]
+    rows.sort(key=lambda a: (a["id"] != default, a.get("created", 0)))
+    return {"addresses": [{**a, "is_default": a["id"] == default} for a in rows]}
+
+
+@app.get("/api/cart/addresses")
+def list_addresses(c: dict = Depends(who)) -> dict:
+    return _addresses(c)
+
+
+@app.post("/api/cart/addresses", status_code=201)
+def add_address(a: Address, c: dict = Depends(who)) -> dict:
+    redis = shared_redis()
+    if redis.hlen(_addr_key(c)) >= MAX_ADDRESSES:
+        raise HTTPException(status_code=400, detail=f"at most {MAX_ADDRESSES} addresses")
+    aid = uuid.uuid4().hex[:8]
+    import time
+
+    redis.hset(_addr_key(c), aid, json.dumps({"id": aid, "created": int(time.time()), **a.model_dump()}))
+    if not redis.get(_addr_default_key(c)):
+        redis.set(_addr_default_key(c), aid)
+    return _addresses(c)
+
+
+@app.put("/api/cart/addresses/{address_id}")
+def edit_address(address_id: str, a: Address, c: dict = Depends(who)) -> dict:
+    redis = shared_redis()
+    old = redis.hget(_addr_key(c), address_id)
+    if not old:
+        raise HTTPException(status_code=404, detail="address not found")
+    redis.hset(_addr_key(c), address_id, json.dumps({"id": address_id, "created": json.loads(old).get("created", 0), **a.model_dump()}))
+    return _addresses(c)
+
+
+@app.put("/api/cart/addresses/{address_id}/default")
+def default_address(address_id: str, c: dict = Depends(who)) -> dict:
+    redis = shared_redis()
+    if not redis.hexists(_addr_key(c), address_id):
+        raise HTTPException(status_code=404, detail="address not found")
+    redis.set(_addr_default_key(c), address_id)
+    return _addresses(c)
+
+
+@app.delete("/api/cart/addresses/{address_id}")
+def delete_address(address_id: str, c: dict = Depends(who)) -> dict:
+    redis = shared_redis()
+    redis.hdel(_addr_key(c), address_id)
+    if _text(redis.get(_addr_default_key(c))) == address_id:
+        rest = sorted(json.loads(v)["id"] for v in redis.hvals(_addr_key(c)))
+        redis.set(_addr_default_key(c), rest[0]) if rest else redis.delete(_addr_default_key(c))
+    return _addresses(c)

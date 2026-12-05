@@ -9,10 +9,12 @@ stock is reserved at the inventory service, and the other services learn about i
 import json
 import logging
 import os
+import uuid
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from fastapi import Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ecom_common import create_app, pricing
 from ecom_common.auth import customer, customer_or_staff, staff
@@ -24,6 +26,9 @@ app = create_app("order")
 
 INVENTORY_URL = os.getenv("INVENTORY_URL", "http://inventory:8080")
 KEYSPACE = "ecom_order"
+PAYMENT_URL = os.getenv("PAYMENT_URL", "http://payment:8080")
+REFUND_WINDOW_HOURS = int(os.getenv("REFUND_WINDOW_HOURS", "24"))  # a delivered order can be refunded this long after delivery
+NON_REFUNDABLE = {p.strip() for p in os.getenv("NON_REFUNDABLE_PRODUCTS", "").split(",") if p.strip()}  # for example hygiene items
 
 place_scope = customer("ext-api/order.write")
 any_scope = customer_or_staff("ext-api/order.write", "int-api/order.write")
@@ -46,17 +51,32 @@ def _event(order_id: int, event_type: str, payload: dict) -> None:
 
 def _order(c, order_id: int) -> dict | None:
     row = c.execute(
-        "select id, customer_id, status, total_cents, currency, created_at, subtotal_cents, discount_cents, shipping_cents, tax_cents, coupon_code "
+        "select id, customer_id, status, total_cents, currency, created_at, subtotal_cents, discount_cents, shipping_cents, tax_cents, coupon_code, ship_address, delivered_at, refunds "
         "from orders where id = %s", (order_id,),
     ).fetchone()
     if not row:
         return None
     items = c.execute("select product_id, quantity, price_cents from order_items where order_id = %s order by id", (order_id,)).fetchall()
+    # the number the customer sees: 1, 2, 3 ... among their own orders (the id is shared by all customers)
+    number = c.execute(
+        "select count(*) from orders where customer_id = %s and id <= %s and (status <> all(%s) or id = %s)",
+        (row[1], order_id, list(UNPAID_STATUSES), order_id),
+    ).fetchone()[0]
+    refunds = json.loads(row[13]) if row[13] else []
+    taken: dict[str, int] = {}
+    for r in refunds:
+        if r["status"] != "rejected":
+            for i in r["items"]:
+                taken[i["product_id"]] = taken.get(i["product_id"], 0) + i["quantity"]
+    ends = row[12] + timedelta(hours=REFUND_WINDOW_HOURS) if row[12] else None
     return {
-        "id": row[0], "customer_id": row[1], "status": row[2], "total_cents": row[3], "currency": row[4], "created_at": row[5].isoformat(),
+        "delivered_at": row[12].isoformat() if row[12] else None, "refund_window_ends": ends.isoformat() if ends else None,
+        "refund_open": bool(ends and row[2] == "delivered" and datetime.now(timezone.utc) < ends), "refunds": refunds,
+        "number": number, "id": row[0], "customer_id": row[1], "status": row[2], "total_cents": row[3], "currency": row[4], "created_at": row[5].isoformat(),
         # the price split; orders from before it was stored have only the total
         "subtotal_cents": row[6] or row[3], "discount_cents": row[7] or 0, "shipping_cents": row[8] or 0, "tax_cents": row[9] or 0, "coupon_code": row[10],
-        "items": [{"product_id": i[0], "quantity": i[1], "price_cents": i[2]} for i in items],
+        "address": json.loads(row[11]) if row[11] else None,
+        "items": [{"product_id": i[0], "quantity": i[1], "price_cents": i[2], "refundable": i[0] not in NON_REFUNDABLE, "refund_qty": taken.get(i[0], 0)} for i in items],
     }
 
 
@@ -84,9 +104,16 @@ def _abandon_unpaid(customer_id: str) -> None:
             log.warning("stock release failed for order %s", oid, exc_info=True)
 
 
+class PlaceOrder(BaseModel):
+    address_id: str
+
+
 @app.post("/api/order", status_code=201)
-def place_order(c: dict = Depends(place_scope)) -> dict:
+def place_order(body: PlaceOrder, c: dict = Depends(place_scope)) -> dict:
     redis = shared_redis()
+    raw_address = redis.hget(f"addr:{c['sub']}", body.address_id)  # the customer's own address list (cart service); a copy is kept on the order
+    if not raw_address:
+        raise HTTPException(status_code=400, detail="choose a delivery address")
     key = f"cart:{c['sub']}"
     raw = redis.hgetall(key)
     if not raw:
@@ -104,9 +131,10 @@ def place_order(c: dict = Depends(place_scope)) -> dict:
 
     with postgres_connection() as db:
         order_id = db.execute(
-            "insert into orders (customer_id, status, total_cents, subtotal_cents, discount_cents, shipping_cents, tax_cents, coupon_code) "
-            "values (%s, 'pending', %s, %s, %s, %s, %s, %s) returning id",
-            (c["sub"], total, price["subtotal_cents"], price["discount_cents"], price["shipping_cents"], price["tax_cents"], price["coupon"]),
+            "insert into orders (customer_id, status, total_cents, subtotal_cents, discount_cents, shipping_cents, tax_cents, coupon_code, ship_address) "
+            "values (%s, 'pending', %s, %s, %s, %s, %s, %s, %s) returning id",
+            (c["sub"], total, price["subtotal_cents"], price["discount_cents"], price["shipping_cents"], price["tax_cents"], price["coupon"],
+             raw_address.decode() if isinstance(raw_address, bytes) else raw_address),
         ).fetchone()[0]
         for i in items:
             db.execute(
@@ -142,6 +170,99 @@ def all_orders(status: str | None = None, _: dict = Depends(staff_scope)) -> lis
         else:
             ids = [r[0] for r in db.execute("select id from orders order by id desc limit 100").fetchall()]
         return [_order(db, i) for i in ids]
+
+
+class RefundItem(BaseModel):
+    product_id: str = Field(min_length=1, max_length=64)
+    quantity: int = Field(ge=1, le=99)
+
+
+class RefundRequest(BaseModel):
+    items: list[RefundItem] = Field(min_length=1, max_length=20)
+    reason: str = Field(min_length=1, max_length=60)
+    note: str | None = Field(default=None, max_length=300)
+
+
+class RefundStatus(BaseModel):
+    status: str
+
+
+REFUND_NEXT = {"requested": {"approved", "rejected"}, "approved": {"received", "rejected"}, "received": {"refunded"}}
+
+
+def _refund_amount(o: dict, line: dict, qty: int) -> int:
+    """The item's share of what the customer paid: the same part of the discount and the tax, no shipping."""
+    if o["subtotal_cents"] <= 0:
+        return 0
+    return round(qty * line["price_cents"] / o["subtotal_cents"] * (o["subtotal_cents"] - o["discount_cents"] + o["tax_cents"]))
+
+
+def _save_refunds(order_id: int, refunds: list[dict]) -> None:
+    with postgres_connection() as db:
+        db.execute("update orders set refunds = %s where id = %s", (json.dumps(refunds), order_id))
+        db.commit()
+
+
+@app.post("/api/order/{order_id}/refund", status_code=201)
+def request_refund(order_id: int, body: RefundRequest, c: dict = Depends(place_scope)) -> dict:
+    with postgres_connection() as db:
+        o = _order(db, order_id)
+    if not o or o["customer_id"] != c["sub"]:
+        raise HTTPException(status_code=404, detail="order not found")
+    if o["status"] != "delivered":
+        raise HTTPException(status_code=400, detail="only delivered orders can be refunded")
+    if not o["refund_open"]:
+        raise HTTPException(status_code=400, detail=f"the {REFUND_WINDOW_HOURS} hour refund window has closed")
+    lines = {i["product_id"]: i for i in o["items"]}
+    wanted: dict[str, int] = {}
+    for r in body.items:
+        wanted[r.product_id] = wanted.get(r.product_id, 0) + r.quantity
+    items = []
+    for pid, qty in wanted.items():
+        line = lines.get(pid)
+        if not line:
+            raise HTTPException(status_code=400, detail=f"{pid} is not in this order")
+        if not line["refundable"]:
+            raise HTTPException(status_code=400, detail=f"{pid} cannot be refunded")
+        if qty > line["quantity"] - line["refund_qty"]:
+            raise HTTPException(status_code=400, detail=f"too many of {pid} for a refund")
+        items.append({"product_id": pid, "quantity": qty, "amount_cents": _refund_amount(o, line, qty)})
+    now = datetime.now(timezone.utc).isoformat()
+    refund = {"id": uuid.uuid4().hex[:8], "items": items, "amount_cents": sum(i["amount_cents"] for i in items), "reason": body.reason, "note": body.note,
+              "status": "requested", "requested_at": now, "history": [{"status": "requested", "at": now}]}
+    _save_refunds(order_id, o["refunds"] + [refund])
+    _event(order_id, "refund_requested", {"refund_id": refund["id"], "amount_cents": refund["amount_cents"]})
+    with postgres_connection() as db:
+        return _order(db, order_id)
+
+
+@app.post("/api/order/{order_id}/refund/{refund_id}/status")
+def change_refund(order_id: int, refund_id: str, body: RefundStatus, _: dict = Depends(staff_scope)) -> dict:
+    with postgres_connection() as db:
+        o = _order(db, order_id)
+    if not o:
+        raise HTTPException(status_code=404, detail="order not found")
+    refunds = o["refunds"]
+    r = next((x for x in refunds if x["id"] == refund_id), None)
+    if not r:
+        raise HTTPException(status_code=404, detail="refund not found")
+    if body.status not in REFUND_NEXT.get(r["status"], set()):
+        raise HTTPException(status_code=400, detail=f"a {r['status']} refund cannot become {body.status}")
+    if body.status == "refunded":  # the money goes back to the card through Stripe (payment service)
+        try:
+            resp = httpx.post(f"{PAYMENT_URL}/internal/refund", json={"order_id": order_id, "amount_cents": r["amount_cents"], "refund_id": r["id"]}, timeout=30)
+        except httpx.HTTPError as exc:
+            log.warning("payment unreachable: %s", exc)
+            raise HTTPException(status_code=502, detail="payment service unavailable")
+        if resp.status_code >= 400:
+            raise HTTPException(status_code=502, detail="Stripe refund failed: " + str(resp.json().get("detail", resp.status_code)))
+    now = datetime.now(timezone.utc).isoformat()
+    r["status"] = body.status
+    r["history"].append({"status": body.status, "at": now})
+    _save_refunds(order_id, refunds)
+    _event(order_id, "refund_" + body.status, {"refund_id": r["id"], "amount_cents": r["amount_cents"]})
+    publish("order.refund", {"order_id": order_id, "customer_id": o["customer_id"], "refund_id": r["id"], "status": body.status, "amount_cents": r["amount_cents"]})
+    return {"order_id": order_id, "refund": r}
 
 
 @app.get("/api/order/{order_id}")
@@ -181,7 +302,10 @@ def change_status(order_id: int, body: StatusChange, _: dict = Depends(staff_sco
 
 def _set_status(order_id: int, status: str) -> None:
     with postgres_connection() as db:
-        db.execute("update orders set status = %s, updated_at = now() where id = %s", (status, order_id))
+        db.execute(
+            "update orders set status = %s, updated_at = now(), delivered_at = case when %s = 'delivered' then coalesce(delivered_at, now()) else delivered_at end where id = %s",
+            (status, status, order_id),
+        )
         db.commit()
 
 

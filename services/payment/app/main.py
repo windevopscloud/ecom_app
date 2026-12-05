@@ -12,6 +12,7 @@ import logging
 import os
 
 from fastapi import Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from ecom_common import create_app
 from ecom_common.auth import customer
@@ -96,6 +97,28 @@ def pay_with_test_card(order_id: int, c: dict = Depends(who)) -> dict:
         p = _owned(order_id, c)
     intent = stripe.PaymentIntent.confirm(p["stripe_payment_id"], payment_method="pm_card_visa", return_url="https://example.com/return")
     return {"order_id": order_id, "stripe_status": intent["status"]}
+
+
+class RefundCall(BaseModel):
+    order_id: int
+    amount_cents: int = Field(gt=0)
+    refund_id: str
+
+
+@app.post("/internal/refund", include_in_schema=False)
+def refund_payment(body: RefundCall) -> dict:
+    """Called by the order service when staff mark a refund as refunded (not exposed through API Gateway): a Stripe refund on the order's payment."""
+    p = _payment(body.order_id)
+    if not p or not p["stripe_payment_id"]:
+        raise HTTPException(status_code=404, detail="no payment for this order")
+    stripe, _ = _stripe()
+    try:
+        r = stripe.Refund.create(payment_intent=p["stripe_payment_id"], amount=body.amount_cents,
+                                 metadata={"order_id": str(body.order_id), "refund_id": body.refund_id}, idempotency_key="refund-" + body.refund_id)
+    except Exception as exc:  # StripeError (the class moved between stripe versions)
+        log.warning("stripe refund failed for order %s: %s", body.order_id, exc)
+        raise HTTPException(status_code=502, detail=getattr(exc, "user_message", None) or str(exc))
+    return {"stripe_refund_id": r["id"], "status": r["status"]}
 
 
 @app.post("/webhooks/stripe", include_in_schema=False)

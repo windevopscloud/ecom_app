@@ -84,7 +84,15 @@
   .acctnav .out { color:var(--bad); }
   .acctnav svg { width:18px; height:18px; }
   @media (max-width: 700px) { .acct { grid-template-columns:1fr; } .acctnav { position:static; } }
+  .addr { display:flex; gap:12px; align-items:flex-start; border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:10px; background:var(--card); }
+  .addr.sel { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .addr input[type=radio] { margin-top:4px; }
+  .addr .body { flex:1; min-width:0; }
+  .addr .acts { display:flex; gap:12px; margin-top:6px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:0 12px; }
+  @media (max-width: 560px) { .grid2 { grid-template-columns:1fr; } }
   .msg { padding:10px 14px; border-radius:8px; margin-bottom:14px; }
+  .msg.warn { background:color-mix(in srgb, var(--warn) 20%, transparent); color:var(--warn); }
   .msg.err { background:color-mix(in srgb, var(--bad) 15%, transparent); color:var(--bad); }
   .msg.ok { background:color-mix(in srgb, var(--ok) 15%, transparent); color:var(--ok); }
   .tag { display:inline-block; padding:1px 10px; border-radius:10px; background:var(--bg); border:1px solid var(--line); font-size:12px; font-weight:600; }
@@ -144,6 +152,7 @@ const ICONS = {
   heart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.6-9-9.2C1.8 7.6 3.700 4.500 7 4.500c2 0 3.500 1.100 5 3 1.500-1.900 3-3 5-3 3.300 0 5.200 3.100 4 6.300-2 4.600-9 9.200-9 9.200z"/></svg>',
   box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H5v16h4"/><path d="M16 8l4 4-4 4M20 12H9"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.200-7-11a7 7 0 0114 0c0 4.800-7 11-7 11z"/><circle cx="12" cy="10" r="2.500"/></svg>',
   minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg>',
 };
 const EMOJI = { "sku-1001": "👟", "sku-1002": "👟", "sku-1003": "🧴", "sku-1004": "🎒", "sku-1005": "🧦", "sku-1006": "🧥", "sku-1007": "🏔️", "sku-1008": "🔦", "sku-1009": "🩳", "sku-1010": "👕", "sku-1011": "🥾", "sku-1012": "🩴" };
@@ -271,6 +280,7 @@ async function idp(target, body) {  // Cognito sign-up API
   return d;
 }
 let productCache = null;
+const itemName = (pid) => { const p = productCache && productCache.list.find((x) => x.id === pid); return p ? p.name : pid; };  // the product name, from the product list
 async function products() {
   if (!productCache || Date.now() - productCache.at > 60000) productCache = { at: Date.now(), list: await pub("GET", "/api/products") };
   return productCache.list;
@@ -497,8 +507,7 @@ async function cartView() {
       h("button", { class: "link", onclick: () => { sessionStorage.setItem("return_to", "/cart"); go("/register"); } }, "Create account")));
   const checkout = h("button", { class: "act", style: "width:100%;margin-top:14px;border-radius:19px;height:38px;background:#ffd814;color:#111", onclick: () => act(async () => {
     if (!token()) { signin.hidden = false; if (signin.scrollIntoView) signin.scrollIntoView({ block: "nearest" }); return; }
-    const o = await api("POST", "/api/order");
-    go("/pay/" + o.id);
+    go("/checkout");  // choose the delivery address, then pay
   }) }, "Checkout");
   return h("div", {}, h("h2", {}, "Your cart"),
     h("div", { class: "two" },
@@ -511,9 +520,10 @@ function qtyControlFor(i) {  // like qtyControl, but the whole cart page is draw
 }
 
 async function payView(orderId) {
+  try { await products(); } catch (e) { /* names fall back to the product id */ }
   const o = await api("GET", "/api/order/" + orderId);
   if (o.status === "paid" || o.status === "delivered") { go("/order/" + orderId); return null; }
-  if (o.status !== "created") return h("div", { class: "card" }, h("p", {}, "Order #" + orderId + " is " + nice(o.status) + " and cannot be paid."), link("/cart", {}, "Back to cart"));
+  if (o.status !== "created") return h("div", { class: "card" }, h("p", {}, "Order #" + (o.number || orderId) + " is " + nice(o.status) + " and cannot be paid."), link("/cart", {}, "Back to cart"));
   const name = h("input", { placeholder: "Name on card", autocomplete: "cc-name" });
   const prefill = me(); if (prefill) name.value = [prefill.given_name, prefill.family_name].filter(Boolean).join(" ");
   const result = h("div", {});
@@ -544,12 +554,13 @@ async function payView(orderId) {
       });
     } catch (e) { result.replaceChildren(h("div", { class: "msg err" }, e.message)); pay.disabled = true; }
   })();
-  const items = h("table", {}, h("tbody", {}, o.items.map((i) => h("tr", {}, h("td", {}, i.quantity + " x " + i.product_id), h("td", { style: "text-align:right" }, money(i.quantity * i.price_cents))))));
-  return h("div", {}, h("h2", {}, "Pay for order #" + orderId),
-    h("div", { class: "two" }, panel, h("div", { class: "card" }, h("h3", {}, "Order summary"), items, summaryTable({ ...o, tax_percent: 0, coupon: o.coupon_code }))));
+  const items = h("table", {}, h("tbody", {}, o.items.map((i) => h("tr", {}, h("td", {}, i.quantity + " x " + itemName(i.product_id)), h("td", { style: "text-align:right" }, money(i.quantity * i.price_cents))))));
+  return h("div", {}, h("h2", {}, "Pay for order #" + (o.number || orderId)),
+    h("div", { class: "two" }, h("div", {}, ...(o.address ? [h("div", { class: "card" }, h("h3", {}, "Delivering to"), addressText({ ...o.address, is_default: false }))] : []), panel), h("div", { class: "card" }, h("h3", {}, "Order summary"), items, summaryTable({ ...o, tax_percent: 0, coupon: o.coupon_code }))));
 }
 
 async function orderView(orderId) {
+  try { await products(); } catch (e) { /* names fall back to the product id */ }
   const box = h("div", {});
   const fresh = new URLSearchParams(location.search).get("new") === "1";
   const FLOW = ["awaiting_pickup", "picked_up", "out_for_delivery", "delivered"];
@@ -562,9 +573,10 @@ async function orderView(orderId) {
     const last = Math.max(...FLOW.map((x, i) => (reached.has(x) ? i : -1)));
     const EVENT_TEXT = { created: "Order placed", paid: "Payment received", packed: "Packed", shipped: "Shipped", delivered: "Delivered", cancelled: "Cancelled", payment_failed: "Payment failed", rejected: "Rejected" };
     box.replaceChildren(
-      fresh ? h("div", { class: "msg ok" }, "Payment received. Thank you! Your order is confirmed.") : null,
-      h("div", { class: "row between" }, h("h2", { style: "margin:0" }, "Order #" + o.id), h("span", { class: tagClass(o.status) }, nice(o.status))),
+      ...(fresh ? [h("div", { class: "msg ok" }, "Payment received. Thank you! Your order is confirmed.")] : []),
+      h("div", { class: "row between" }, h("h2", { style: "margin:0" }, "Order #" + (o.number || o.id)), h("span", { class: tagClass(o.status) }, nice(o.status))),
       h("p", { class: "muted small" }, "Placed " + new Date(o.created_at).toLocaleString() + ". The status updates by itself on this page."),
+      ...refundBanner(o),
       h("div", { class: "two" },
         h("div", {},
           h("div", { class: "card" }, h("h3", {}, "Delivery"),
@@ -575,10 +587,10 @@ async function orderView(orderId) {
               : h("p", { class: "muted" }, o.status === "created" ? "Delivery starts after payment." : "Delivery will be set up in a moment ...")),
           h("div", { class: "card" }, h("h3", {}, "Order history"),
             events.length ? h("ul", { class: "timeline" }, [...events].reverse().map((e) => h("li", {}, (EVENT_TEXT[e.type] || nice(e.type)) + "  ", h("span", { class: "muted small" }, new Date(e.at).toLocaleString())))) : h("p", { class: "muted" }, "No history yet."))),
-        h("div", { class: "card" }, h("h3", {}, "Items"),
-          h("table", {}, h("tbody", {}, o.items.map((i) => h("tr", {}, h("td", {}, i.quantity + " x " + i.product_id), h("td", { style: "text-align:right" }, money(i.quantity * i.price_cents)))))),
+        h("div", {}, ...(o.address ? [h("div", { class: "card" }, h("h3", {}, "Delivering to"), addressText({ ...o.address, is_default: false }))] : []), ...refundCards(o), h("div", { class: "card" }, h("h3", {}, "Items"),
+          itemsList(o),
           h("div", { style: "margin-top:10px" }), summaryTable({ ...o, tax_percent: 0, coupon: o.coupon_code }),
-          o.status === "created" ? h("button", { class: "act", style: "width:100%;margin-top:14px", onclick: () => go("/pay/" + o.id) }, "Pay now") : null)));
+          o.status === "created" ? h("button", { class: "act", style: "width:100%;margin-top:14px", onclick: () => go("/pay/" + o.id) }, "Pay now") : null))));
     return o.status;
   };
   const first = await draw();
@@ -590,15 +602,178 @@ async function orderView(orderId) {
 }
 
 async function ordersView() {
+  try { await products(); } catch (e) { /* names fall back to the product id */ }
   const rows = await api("GET", "/api/order");
   if (!rows.length) return h("div", { class: "card center" }, h("h3", {}, "No orders yet"), h("button", { class: "act", onclick: () => go("/") }, "Start shopping"));
   return h("div", {}, h("h2", {}, "My orders"), rows.map((o) => h("div", { class: "card" },
     h("div", { class: "row between" },
-      h("div", {}, link("/order/" + o.id, { class: "pname" }, "Order #" + o.id), " ", h("span", { class: tagClass(o.status) }, nice(o.status)),
-        h("div", { class: "muted small" }, new Date(o.created_at).toLocaleString() + "  " + o.items.map((i) => `${i.quantity} x ${i.product_id}`).join(", "))),
+      h("div", {}, link("/order/" + o.id, { class: "pname" }, "Order #" + (o.number || o.id)), " ", h("span", { class: tagClass(o.status) }, nice(o.status)),
+        h("div", { class: "muted small" }, new Date(o.created_at).toLocaleString() + "  " + o.items.map((i) => `${i.quantity} x ${itemName(i.product_id)}`).join(", "))),
       h("div", { class: "row" }, h("span", { class: "price" }, money(o.total_cents)),
         o.status === "created" ? h("button", { class: "act", onclick: () => go("/pay/" + o.id) }, "Pay") : null,
         h("button", { class: "ghost", onclick: () => go("/order/" + o.id) }, "Track"))))));
+}
+
+// ---------- refunds ----------
+const refundShare = (o, i, qty) => (o.subtotal_cents > 0 ? Math.round(qty * i.price_cents / o.subtotal_cents * (o.subtotal_cents - o.discount_cents + o.tax_cents)) : 0);
+function refundBanner(o) {
+  if (o.status !== "delivered" || !o.refund_window_ends) return [];
+  const ms = new Date(o.refund_window_ends) - Date.now();
+  if (o.refund_open && ms > 0) return [h("div", { class: "msg warn" }, `Refund window open: ${Math.floor(ms / 3600000)} h ${Math.floor((ms % 3600000) / 60000)} min left. Refunds take up to 5 business days.`)];
+  return [h("div", { class: "msg" }, "The refund window has closed.")];
+}
+function itemsList(o) {  // the order's items, each with its refund button or refund state
+  return h("div", {}, o.items.map((i) => {
+    const delivered = o.status === "delivered";
+    const rf = [...o.refunds].reverse().find((r) => r.status !== "rejected" && r.items.some((x) => x.product_id === i.product_id));
+    const line = rf ? rf.items.find((x) => x.product_id === i.product_id) : null;
+    const side = !delivered ? null : !i.refundable ? h("span", { class: "tag" }, "not eligible")
+      : rf && rf.status === "refunded" ? h("span", { class: "tag ok" }, "refunded " + money(line.amount_cents)) : rf ? h("span", { class: "tag warn" }, "refund " + rf.status) : null;
+    const btn = delivered && o.refund_open && i.refundable && i.quantity - i.refund_qty > 0
+      ? h("button", { class: "ghost small", onclick: () => go(`/order/${o.id}/refund?item=${encodeURIComponent(i.product_id)}`) }, "Refund") : null;
+    return h("div", { class: "row between", style: "flex-wrap:nowrap;padding:8px 0;border-top:1px solid var(--line)" },
+      h("div", {}, i.quantity + " x " + itemName(i.product_id), delivered && !i.refundable ? h("div", { class: "muted small" }, "Hygiene item, not refundable") : null),
+      h("div", { class: "row", style: "flex-wrap:nowrap" }, side, btn, h("span", {}, money(i.quantity * i.price_cents))));
+  }));
+}
+function refundCards(o) {
+  const STEPS = [["requested", "Requested"], ["approved", "Approved by our team"], ["received", "Item received back"], ["refunded", "Refunded to your card (up to 5 business days)"]];
+  return o.refunds.map((r) => {
+    const at = (st) => { const e = r.history.find((x) => x.status === st); return e ? new Date(e.at).toLocaleString() : ""; };
+    const reached = (st) => r.history.some((x) => x.status === st);
+    return h("div", { class: "card" }, h("div", { class: "row between" }, h("h3", { style: "margin:0" }, "Refund of " + money(r.amount_cents)),
+        h("span", { class: "tag " + (r.status === "refunded" ? "ok" : r.status === "rejected" ? "" : "warn") }, r.status)),
+      h("div", { class: "muted small" }, r.items.map((x) => x.quantity + " x " + itemName(x.product_id)).join(", ") + " · " + r.reason),
+      r.status === "rejected" ? h("p", { class: "muted" }, "This refund request was not approved.")
+        : h("ul", { class: "timeline" }, STEPS.map(([st, label]) => h("li", { style: reached(st) ? "" : "opacity:.45" }, (reached(st) ? "\u2713 " : "\u25cb ") + label + "  ", h("span", { class: "muted small" }, at(st))))));
+  });
+}
+async function refundView(orderId) {
+  try { await products(); } catch (e) { /* names fall back to the product id */ }
+  const o = await api("GET", "/api/order/" + orderId);
+  const back = link("/order/" + orderId, {}, "Back to the order");
+  if (o.status !== "delivered" || !o.refund_open) return h("div", { class: "card" }, h("h3", {}, "Refund not available"), h("p", { class: "muted" }, o.status !== "delivered" ? "Only delivered orders can be refunded." : "The refund window has closed."), back);
+  const eligible = o.items.filter((i) => i.refundable && i.quantity - i.refund_qty > 0);
+  if (!eligible.length) return h("div", { class: "card" }, h("h3", {}, "Nothing left to refund"), back);
+  const pre = new URLSearchParams(location.search).get("item");
+  const sel = {};
+  for (const i of eligible) sel[i.product_id] = pre ? (i.product_id === pre ? 1 : 0) : 0;
+  const total = h("b", {}, money(0));
+  const err = h("div", {});
+  const calc = () => { total.textContent = money(eligible.reduce((a, i) => a + refundShare(o, i, sel[i.product_id]), 0)); };
+  const rows = eligible.map((i) => {
+    const left = i.quantity - i.refund_qty;
+    const qty = h("select", { style: "width:70px", disabled: !sel[i.product_id], onchange: (e) => { sel[i.product_id] = Number(e.target.value); calc(); } }, Array.from({ length: left }, (_, n) => h("option", { value: n + 1 }, n + 1)));
+    const box = h("input", { type: "checkbox", ...(sel[i.product_id] ? { checked: true } : {}), onchange: (e) => { sel[i.product_id] = e.target.checked ? Number(qty.value) : 0; qty.disabled = !e.target.checked; calc(); } });
+    return h("label", { class: "row between", style: "flex-wrap:nowrap;padding:8px 0;border-top:1px solid var(--line)" }, h("span", {}, box, " " + itemName(i.product_id)), h("span", { class: "row", style: "flex-wrap:nowrap" }, qty, h("span", { class: "muted small" }, money(i.price_cents) + " each")));
+  });
+  const reason = h("select", { id: "rf_reason" }, ["Item is damaged", "Wrong item received", "Does not fit", "Not as described", "Other"].map((x) => h("option", { value: x }, x)));
+  const note = h("textarea", { id: "rf_note", rows: "2", maxlength: "300", placeholder: "Add a note (optional)", style: "width:100%" });
+  const send = h("button", { class: "act", style: "margin-top:14px" }, "Submit refund request");
+  send.onclick = () => act(async () => {
+    const items = eligible.filter((i) => sel[i.product_id] > 0).map((i) => ({ product_id: i.product_id, quantity: sel[i.product_id] }));
+    if (!items.length) { err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, "Choose at least one item")); return; }
+    await api("POST", `/api/order/${orderId}/refund`, { items, reason: reason.value, note: note.value.trim() || null });
+    go("/order/" + orderId);
+  });
+  calc();
+  return h("div", {}, h("h2", {}, "Refund for order #" + (o.number || o.id)), h("div", { class: "msg warn" }, ...refundBanner(o).map((b) => b.textContent)),
+    h("div", { class: "card", style: "max-width:620px" }, h("h3", {}, "Choose items to refund"), ...rows,
+      h("label", { for: "rf_reason" }, "Reason"), reason, h("label", { for: "rf_note" }, "Note"), note,
+      h("div", { class: "row between", style: "margin-top:12px" }, h("span", {}, "Refund to your original card"), total), send, err), back);
+}
+
+// ---------- delivery addresses ----------
+const EMIRATES = ["Abu Dhabi", "Dubai", "Sharjah", "Ajman", "Umm Al Quwain", "Ras Al Khaimah", "Fujairah"];
+const listAddresses = async () => (await api("GET", "/api/cart/addresses")).addresses;
+function addressText(a) {
+  return h("div", {}, h("div", {}, h("strong", {}, a.full_name), " ", h("span", { class: "tag" }, a.label), a.is_default ? [" ", h("span", { class: "tag ok" }, "default")] : null),
+    h("div", { class: "muted small" }, "+971 " + uaeFormat(a.mobile)),
+    h("div", { class: "small" }, [a.building, a.street, a.area, a.emirate].join(", ")),
+    a.landmark ? h("div", { class: "muted small" }, "Near " + a.landmark) : null);
+}
+function addressForm(init, onSave, onCancel) {  // the same form for a new address and for editing one
+  const u = me() || {};
+  const a = init || { label: "Home", full_name: [u.given_name, u.family_name].filter(Boolean).join(" "), mobile: uaeDigits(u.phone_number || ""), emirate: "Dubai", area: "", street: "", building: "", landmark: "" };
+  const err = h("div", {});
+  const inp = (id, label, val, attrs) => [h("label", { for: id }, label), h("input", { id, value: val || "", ...attrs })];
+  const emirate = h("select", { id: "ad_emirate" }, EMIRATES.map((e) => h("option", { value: e, ...(e === a.emirate ? { selected: true } : {}) }, e)));
+  emirate.value = a.emirate;
+  const label = h("select", { id: "ad_label" }, ["Home", "Work", "Other"].map((l) => h("option", { value: l }, l)));
+  label.value = a.label;
+  const mobile = h("input", { id: "ad_mobile", type: "tel", inputmode: "numeric", maxlength: "12", placeholder: "50 123 4567", value: uaeFormat(a.mobile), oninput: (e) => { e.target.value = uaeFormat(e.target.value); } });
+  const save = h("button", { class: "act", style: "margin-top:14px" }, "Save address");
+  const form = h("div", { class: "card", style: "max-width:620px" },
+    h("div", { class: "grid2" },
+      h("div", {}, ...inp("ad_name", "Full name", a.full_name, { maxlength: "80", autocomplete: "name" })),
+      h("div", {}, h("label", { for: "ad_mobile" }, "UAE mobile number"), h("div", { class: "mob" }, h("span", { class: "cc" }, "+971"), mobile)),
+      h("div", {}, h("label", { for: "ad_emirate" }, "Emirate"), emirate),
+      h("div", {}, ...inp("ad_area", "Area", a.area, { maxlength: "80", placeholder: "for example Al Barsha" })),
+      h("div", {}, ...inp("ad_street", "Street", a.street, { maxlength: "120" })),
+      h("div", {}, ...inp("ad_building", "Building, villa or flat", a.building, { maxlength: "80" }))),
+    ...inp("ad_landmark", "Landmark (optional)", a.landmark, { maxlength: "120" }),
+    h("label", { for: "ad_label" }, "Save as"), label,
+    h("div", { class: "row" }, save, onCancel ? h("button", { class: "ghost", style: "margin-top:14px", onclick: onCancel }, "Cancel") : null), err);
+  save.onclick = () => act(async () => {
+    const v = (id) => $(id).value.trim();
+    const body = { label: v("ad_label"), full_name: v("ad_name"), mobile: uaeDigits(v("ad_mobile")), emirate: $("ad_emirate").value, area: v("ad_area"), street: v("ad_street"), building: v("ad_building"), landmark: v("ad_landmark") || null };
+    const bad = body.full_name.length < 2 ? "Type the full name" : !/^5[024568]\d{7}$/.test(body.mobile) ? "Enter a valid UAE mobile, like 50 123 4567"
+      : !body.area ? "Type the area" : !body.street ? "Type the street" : !body.building ? "Type the building, villa or flat" : "";
+    if (bad) { err.replaceChildren(h("div", { class: "msg err", style: "margin-top:12px" }, bad)); return; }
+    await onSave(body);
+  });
+  return form;
+}
+async function addressesView() {
+  if (!token()) return authPrompt("/addresses", "Sign in to see your addresses");
+  const box = h("div", {});
+  const draw = async (mode) => {
+    const list = await listAddresses();
+    if (mode === "new" || (mode && mode.edit)) {
+      const cur = mode.edit ? list.find((x) => x.id === mode.edit) : null;
+      box.replaceChildren(h("h2", {}, cur ? "Edit address" : "Add address"),
+        addressForm(cur, async (body) => { if (cur) await api("PUT", "/api/cart/addresses/" + cur.id, body); else await api("POST", "/api/cart/addresses", body); draw(); }, () => draw()));
+      return;
+    }
+    box.replaceChildren(h("div", { class: "row between" }, h("h2", {}, "My addresses"), h("button", { class: "act", onclick: () => draw("new") }, "Add address")),
+      ...(list.length ? list.map((a) => h("div", { class: "addr" }, h("div", { class: "body" }, addressText(a),
+        h("div", { class: "acts" },
+          h("button", { class: "link small", onclick: () => draw({ edit: a.id }) }, "Edit"),
+          h("button", { class: "link small", onclick: () => act(async () => { await api("DELETE", "/api/cart/addresses/" + a.id); draw(); }) }, "Delete"),
+          a.is_default ? null : h("button", { class: "link small", onclick: () => act(async () => { await api("PUT", `/api/cart/addresses/${a.id}/default`); draw(); }) }, "Make default")))))
+        : [h("div", { class: "card center" }, h("h3", {}, "No addresses yet"), h("p", { class: "muted" }, "Add the place you want your orders delivered to."), h("button", { class: "act", onclick: () => draw("new") }, "Add address"))]));
+  };
+  await draw();
+  return box;
+}
+async function checkoutView() {  // choose the delivery address, then pay
+  if (!token()) return authPrompt("/checkout", "Sign in to check out");
+  const data = await loadCart();
+  if (!data.items.length) return h("div", { class: "card center" }, h("h3", {}, "Your cart is empty"), h("button", { class: "act", onclick: () => go("/") }, "Browse products"));
+  const box = h("div", {});
+  let chosen = null;
+  const draw = async (adding) => {
+    const list = await listAddresses();
+    if (!chosen || !list.some((a) => a.id === chosen)) chosen = (list.find((a) => a.is_default) || list[0] || {}).id || null;
+    const pay = h("button", { class: "act", style: "width:100%;margin-top:14px;border-radius:19px;height:38px;background:#ffd814;color:#111", onclick: () => act(async () => {
+      if (!chosen) throw new Error("Choose a delivery address");
+      const o = await api("POST", "/api/order", { address_id: chosen });
+      go("/pay/" + o.id);
+    }) }, "Continue to payment");
+    const left = adding || !list.length
+      ? h("div", {}, h("h3", {}, list.length ? "New address" : "Add a delivery address"),
+          addressForm(null, async (body) => { const r = await api("POST", "/api/cart/addresses", body); chosen = r.addresses[r.addresses.length - 1].id; draw(); }, list.length ? () => draw() : null))
+      : h("div", {}, h("h3", {}, "Delivery address"),
+          ...list.map((a) => h("label", { class: "addr" + (a.id === chosen ? " sel" : ""), style: "cursor:pointer;margin:0 0 10px" },
+            h("input", { type: "radio", name: "addr", checked: a.id === chosen, onchange: () => { chosen = a.id; draw(); } }), h("div", { class: "body" }, addressText(a)))),
+          h("button", { class: "ghost", onclick: () => draw(true) }, "Add a new address"));
+    box.replaceChildren(h("h2", {}, "Checkout"), h("div", { class: "two" }, h("div", {}, left),
+      h("div", { class: "card" }, h("h3", {}, "Order summary"),
+        h("table", {}, h("tbody", {}, data.items.map((i) => h("tr", {}, h("td", {}, i.quantity + " x " + i.name), h("td", { style: "text-align:right" }, money(i.line_cents)))))),
+        h("div", { style: "margin-top:10px" }), summaryTable(data.summary), pay, link("/cart", { class: "small" }, "Back to cart"))));
+  };
+  await draw();
+  return box;
 }
 
 async function wishlistView() {
@@ -620,6 +795,7 @@ function accountShell(path, content) {  // the left menu on My profile, My order
     h("nav", { class: "acctnav" },
       item("/profile", "My profile", "user", path === "/profile"),
       item("/orders", "My orders", "box", path === "/orders" || path.startsWith("/order/")),
+      item("/addresses", "My addresses", "pin", path === "/addresses"),
       item("/wishlist", "My wishlist", "heart", path === "/wishlist"),
       h("hr", {}), h("button", { class: "out", onclick: logout }, icon("logout"), "Sign out")),
     h("div", { style: "min-width:0" }, content));
@@ -782,16 +958,19 @@ async function render() {
     else if ((m = path.match(/^\/product\/([^/]+)$/))) el = await productView(decodeURIComponent(m[1]));
     else if (path === "/cart") el = await cartView();
     else if ((m = path.match(/^\/pay\/(\d+)$/))) el = await payView(m[1]);
+    else if ((m = path.match(/^\/order\/(\d+)\/refund$/))) el = await refundView(m[1]);
     else if ((m = path.match(/^\/order\/(\d+)$/))) el = await orderView(m[1]);
     else if (path === "/orders") el = await ordersView();
     else if (path === "/profile") el = profileView();
     else if (path === "/wishlist") el = await wishlistView();
+    else if (path === "/addresses") el = await addressesView();
+    else if (path === "/checkout") el = await checkoutView();
     else if (path === "/register") el = registerView();
     else el = h("div", { class: "card center" }, h("h3", {}, "Page not found"), h("button", { class: "act", onclick: () => go("/") }, "Home"));
   } catch (e) {
     el = e instanceof NeedLogin ? authPrompt(path, "Sign in to continue") : h("div", { class: "msg err" }, e.message || String(e));
   }
-  if (el && (path === "/profile" || path === "/orders" || path === "/wishlist" || /^\/order\/\d+$/.test(path)) && token()) el = accountShell(path, el);
+  if (el && (path === "/profile" || path === "/orders" || path === "/wishlist" || path === "/addresses" || /^\/order\/\d+(\/refund)?$/.test(path)) && token()) el = accountShell(path, el);
   if (el) main.replaceChildren(el);
   // the cart page loaded the cart itself; the other pages need the count (and which products are in the cart) from the cart service
   if (token()) { if (path !== "/cart") { try { await loadCart(); } catch (e) { /* header count only */ } } } else setState(Object.entries(guest().items));

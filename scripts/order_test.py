@@ -130,7 +130,9 @@ def main() -> None:
         sys.exit("adding to the cart failed")
 
     step("order")
-    code, order = call(token, "POST", "/api/order")
+    code, book = call(token, "POST", "/api/cart/addresses", {"label": "Home", "full_name": "Test Customer", "mobile": "501234567", "emirate": "Dubai", "area": "Al Barsha", "street": "Street 1", "building": "Villa 1", "landmark": None})
+    address_id = book["addresses"][-1]["id"]
+    code, order = call(token, "POST", "/api/order", {"address_id": address_id})
     print(code, json.dumps(order))
     if code != 201:
         sys.exit("placing the order failed")

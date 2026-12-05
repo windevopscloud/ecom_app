@@ -39,7 +39,7 @@
 <script>
 "use strict";
 // Staff sign in with Cognito (authorization code + PKCE, no secret in the browser); the access token goes to the staff API.
-const VIEWS = ["Orders", "Inventory", "Tickets", "Notifications"];
+const VIEWS = ["Orders", "Refunds", "Inventory", "Tickets", "Notifications"];
 let cfg = null;
 let view = "Orders";
 
@@ -136,6 +136,23 @@ async function ordersView() {
   return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Customer", "Status", "Total", "Items", "Change status", "Delivery"].map((t) => h("th", {}, t)))), body));
 }
 
+// refund requests of delivered orders: approve, mark the item as received, then refund (Stripe refund to the customer's card)
+const REFUND_ACTIONS = { requested: [["approved", "Approve"], ["rejected", "Reject"]], approved: [["received", "Item received"], ["rejected", "Reject"]], received: [["refunded", "Refund to card"]] };
+async function refundsView() {
+  const rows = await api("GET", "/api/order/all?status=delivered"); if (!rows) return;
+  const body = h("tbody");
+  for (const o of rows) for (const r of o.refunds || []) {
+    const acts = (REFUND_ACTIONS[r.status] || []).map(([st, label]) => h("button", { class: "act", style: "margin-right:6px", onclick: async () => {
+      try { await api("POST", `/api/order/${o.id}/refund/${r.id}/status`, { status: st }); say(`Refund of order #${o.id}: ${st}`); show(); } catch (e) { say(e.message, "err"); }
+    } }, label));
+    body.append(h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, o.customer_id.slice(0, 8)),
+      h("td", {}, r.items.map((i) => `${i.quantity} x ${i.product_id}`).join(", ")), h("td", {}, money(r.amount_cents)),
+      h("td", {}, r.reason + (r.note ? " - " + r.note : "")), h("td", {}, new Date(r.requested_at).toLocaleString()), h("td", {}, r.status), h("td", {}, acts.length ? acts : h("span", { class: "muted" }, "done"))));
+  }
+  if (!body.children.length) return h("div", { class: "card muted" }, "No refund requests.");
+  return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Customer", "Items", "Amount", "Reason", "Requested", "Status", "Action"].map((t) => h("th", {}, t)))), body));
+}
+
 async function inventoryView() {
   const rows = await api("GET", "/api/inventory/stock"); if (!rows) return;
   const body = h("tbody");
@@ -187,7 +204,7 @@ async function notificationsView() {
   return h("div", { class: "card" }, h("div", { class: "row" }, cust, h("button", { class: "act", onclick: go }, "Show")), out);
 }
 
-const RENDER = { Orders: ordersView, Inventory: inventoryView, Tickets: ticketsView, Notifications: notificationsView };
+const RENDER = { Orders: ordersView, Refunds: refundsView, Inventory: inventoryView, Tickets: ticketsView, Notifications: notificationsView };
 
 async function show() {
   const nav = $("nav"); nav.replaceChildren(...VIEWS.map((v) => h("button", { class: v === view ? "on" : "", onclick: () => { view = v; show(); } }, v)));
