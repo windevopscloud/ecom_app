@@ -315,6 +315,9 @@ def change_status(order_id: int, body: StatusChange, _: dict = Depends(staff_sco
         o = _order(db, order_id)
     if not o:
         raise HTTPException(status_code=404, detail="order not found")
+    allowed = ("created", "paid", "packed", "shipped") if body.status == "cancelled" else ("paid", "packed", "shipped")  # only an open order can be changed by hand
+    if o["status"] not in allowed:
+        raise HTTPException(status_code=409, detail=f"order is {o['status']}: it is finished or not paid, so its status cannot be changed")
     _set_status(order_id, body.status)
     _event(order_id, body.status, {"by": "staff"})
     if body.status == "cancelled":

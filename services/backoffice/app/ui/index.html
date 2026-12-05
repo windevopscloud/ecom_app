@@ -39,7 +39,7 @@
 <script>
 "use strict";
 // Staff sign in with Cognito (authorization code + PKCE, no secret in the browser); the access token goes to the staff API.
-const VIEWS = ["Orders", "Refunds", "Inventory", "Tickets", "Notifications"];
+const VIEWS = ["Orders", "Refunds", "Archive", "Inventory", "Tickets", "Notifications"];
 let cfg = null;
 let view = "Orders";
 
@@ -123,20 +123,41 @@ function deliveryControl(orderId) {
   } }, "Set")));
 }
 
+// an order is finished when it is delivered, cancelled, rejected or abandoned: it moves to the Archive tab, read only (an open refund is worked in the Refunds tab)
+const ORDER_ACTIVE = ["created", "pending", "paid", "packed", "shipped"];
+const refundOpen = (r) => !["refunded", "rejected"].includes(r.status);
+const orderFinished = (o) => !ORDER_ACTIVE.includes(o.status);
 async function ordersView() {
-  const rows = await api("GET", "/api/order/all"); if (!rows) return;
+  const all = await api("GET", "/api/order/all"); if (!all) return;
+  const rows = all.filter((o) => ORDER_ACTIVE.includes(o.status));
+  if (!rows.length) return h("div", { class: "card muted" }, "No active orders. Finished orders are in the Archive tab.");
   const body = h("tbody");
   for (const o of rows) {
     const sel = h("select", {}, ["packed", "shipped", "delivered", "cancelled"].map((s) => h("option", { value: s }, s)));
     body.append(h("tr", {},
       h("td", {}, "#" + o.id), h("td", {}, o.customer_id.slice(0, 8)), h("td", {}, o.status), h("td", {}, money(o.total_cents) + " " + o.currency),
       h("td", {}, itemLines(o.items)),
-      h("td", {}, sel, " ", h("button", { class: "act", onclick: async () => {
+      h("td", {}, ["paid", "packed", "shipped"].includes(o.status) ? h("div", {}, sel, " ", h("button", { class: "act", onclick: async () => {
         try { await api("POST", `/api/order/${o.id}/status`, { status: sel.value }); say("Order #" + o.id + " is now " + sel.value); show(); } catch (e) { say(e.message, "err"); }
-      } }, "Set")),
-      h("td", {}, ["paid", "packed", "shipped", "delivered"].includes(o.status) ? deliveryControl(o.id) : h("span", { class: "muted" }, "starts when paid"))));
+      } }, "Set")) : h("span", { class: "muted" }, "waiting for payment")),
+      h("td", {}, ["paid", "packed", "shipped"].includes(o.status) ? deliveryControl(o.id) : h("span", { class: "muted" }, "starts when paid"))));
   }
   return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Customer", "Status", "Total", "Items", "Change status", "Delivery"].map((t) => h("th", {}, t)))), body));
+}
+
+// finished orders and finished refunds, read only
+async function archiveView() {
+  const all = await api("GET", "/api/order/all"); if (!all) return;
+  const done = all.filter(orderFinished);
+  const refunds = all.flatMap((o) => (o.refunds || []).filter((r) => !refundOpen(r)).map((r) => ({ o, r })));
+  const when = (t) => t ? new Date(t).toLocaleString() : "-";
+  const ot = done.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Customer", "Status", "Total", "Items", "Last update"].map((t) => h("th", {}, t)))),
+    h("tbody", {}, done.map((o) => h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, o.customer_id.slice(0, 8)), h("td", {}, o.status), h("td", {}, money(o.total_cents) + " " + o.currency), h("td", {}, itemLines(o.items)), h("td", {}, when(o.updated_at || o.delivered_at || o.created_at)))))) : h("p", { class: "muted" }, "No finished orders yet.");
+  const rt = refunds.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Customer", "Items", "Amount", "Reason", "Requested", "Result"].map((t) => h("th", {}, t)))),
+    h("tbody", {}, refunds.map(({ o, r }) => h("tr", {}, h("td", {}, "#" + o.id), h("td", {}, o.customer_id.slice(0, 8)),
+      h("td", {}, itemLines(r.items.map((i) => ({ ...(o.items.find((x) => x.product_id === i.product_id) || {}), ...i })))), h("td", {}, money(r.amount_cents)),
+      h("td", {}, r.reason + (r.note ? " - " + r.note : "")), h("td", {}, when(r.requested_at)), h("td", {}, r.status))))) : h("p", { class: "muted" }, "No finished refunds yet.");
+  return h("div", {}, h("div", { class: "card" }, h("h3", {}, "Finished orders"), ot), h("div", { class: "card", style: "margin-top:16px" }, h("h3", {}, "Finished refunds"), rt));
 }
 
 // refund requests of delivered orders: approve, mark the item as received, then refund (Stripe refund to the customer's card)
@@ -144,7 +165,7 @@ const REFUND_ACTIONS = { requested: [["approved", "Approve"], ["rejected", "Reje
 async function refundsView() {
   const rows = await api("GET", "/api/order/all?status=delivered"); if (!rows) return;
   const body = h("tbody");
-  for (const o of rows) for (const r of o.refunds || []) {
+  for (const o of rows) for (const r of (o.refunds || []).filter(refundOpen)) {
     const acts = (REFUND_ACTIONS[r.status] || []).map(([st, label]) => h("button", { class: "act", style: "margin-right:6px", onclick: async () => {
       try { await api("POST", `/api/order/${o.id}/refund/${r.id}/status`, { status: st }); say(`Refund of order #${o.id}: ${st}`); show(); } catch (e) { say(e.message, "err"); }
     } }, label));
@@ -152,7 +173,7 @@ async function refundsView() {
       h("td", {}, itemLines(r.items.map((i) => ({ ...(o.items.find((x) => x.product_id === i.product_id) || {}), ...i })))), h("td", {}, money(r.amount_cents)),
       h("td", {}, r.reason + (r.note ? " - " + r.note : "")), h("td", {}, new Date(r.requested_at).toLocaleString()), h("td", {}, r.status), h("td", {}, acts.length ? acts : h("span", { class: "muted" }, "done"))));
   }
-  if (!body.children.length) return h("div", { class: "card muted" }, "No refund requests.");
+  if (!body.children.length) return h("div", { class: "card muted" }, "No open refund requests. Finished refunds are in the Archive tab.");
   return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Customer", "Items", "Amount", "Reason", "Requested", "Status", "Action"].map((t) => h("th", {}, t)))), body));
 }
 
@@ -207,7 +228,7 @@ async function notificationsView() {
   return h("div", { class: "card" }, h("div", { class: "row" }, cust, h("button", { class: "act", onclick: go }, "Show")), out);
 }
 
-const RENDER = { Orders: ordersView, Refunds: refundsView, Inventory: inventoryView, Tickets: ticketsView, Notifications: notificationsView };
+const RENDER = { Orders: ordersView, Refunds: refundsView, Archive: archiveView, Inventory: inventoryView, Tickets: ticketsView, Notifications: notificationsView };
 
 async function show() {
   const nav = $("nav"); nav.replaceChildren(...VIEWS.map((v) => h("button", { class: v === view ? "on" : "", onclick: () => { view = v; show(); } }, v)));

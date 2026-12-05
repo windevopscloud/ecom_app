@@ -23,6 +23,7 @@
   .iconbtn.on { color:var(--accent); }
   .iconbtn svg { width:22px; height:22px; }
   .iconbtn .lbl { font-size:13px; white-space:nowrap; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
   .pmenu { position:relative; }
   .pmenu .dd { position:absolute; right:0; top:100%; margin-top:6px; min-width:160px; padding:6px; background:var(--card); border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.25); z-index:20; }
   .pmenu .dd a, .pmenu .dd button { display:flex; align-items:center; gap:8px; width:100%; padding:8px 10px; border:0; background:none; border-radius:6px; color:var(--fg); font:inherit; cursor:pointer; text-align:left; }
@@ -640,8 +641,8 @@ const refundShare = (o, i, qty) => (o.subtotal_cents > 0 ? Math.round(qty * i.pr
 function refundBanner(o) {
   if (o.status !== "delivered" || !o.refund_window_ends) return [];
   const ms = new Date(o.refund_window_ends) - Date.now();
-  if (o.refund_open && ms > 0) return [h("div", { class: "msg warn" }, `Refund window open: ${Math.floor(ms / 3600000)} h ${Math.floor((ms % 3600000) / 60000)} min left. Refunds take up to 5 business days.`)];
-  return [h("div", { class: "msg" }, "The refund window has closed.")];
+  if (o.refund_open && ms > 0) return [h("div", { class: "msg warn" }, `Refund window open: ${ms >= 3600000 ? Math.floor(ms / 3600000) + " h " : ""}${Math.max(1, Math.ceil((ms % 3600000) / 60000))} min left. Refunds take up to 5 business days.`)];
+  return [];  // closed: the Refund buttons are greyed out, no message
 }
 function itemsList(o) {  // the order's items, each with its refund button or refund state
   return h("div", {}, o.items.map((i) => {
@@ -650,8 +651,8 @@ function itemsList(o) {  // the order's items, each with its refund button or re
     const line = rf ? rf.items.find((x) => x.product_id === i.product_id) : null;
     const side = !delivered ? null : !i.refundable ? h("span", { class: "tag" }, "not eligible")
       : rf && rf.status === "refunded" ? h("span", { class: "tag ok" }, "refunded " + money(line.amount_cents)) : rf ? h("span", { class: "tag warn" }, "refund " + rf.status) : null;
-    const btn = delivered && o.refund_open && i.refundable && i.quantity - i.refund_qty > 0
-      ? h("button", { class: "ghost small", onclick: () => go(`/order/${o.id}/refund?item=${encodeURIComponent(i.product_id)}`) }, "Refund") : null;
+    const btn = delivered && i.refundable && i.quantity - i.refund_qty > 0
+      ? h("button", { class: "ghost small", disabled: !o.refund_open, onclick: () => go(`/order/${o.id}/refund?item=${encodeURIComponent(i.product_id)}`) }, "Refund") : null;
     return h("div", { class: "row between", style: "flex-wrap:nowrap;padding:8px 0;border-top:1px solid var(--line)" },
       h("div", {}, i.quantity + " x " + itemName(i.product_id), delivered && !i.refundable ? h("div", { class: "muted small" }, "Hygiene item, not refundable") : null),
       h("div", { class: "row", style: "flex-wrap:nowrap" }, side, btn, h("span", {}, money(i.quantity * i.price_cents))));
@@ -673,7 +674,7 @@ async function refundView(orderId) {
   try { await products(); } catch (e) { /* names fall back to the product id */ }
   const o = await api("GET", "/api/order/" + orderId);
   const back = link("/order/" + orderId, {}, "Back to the order");
-  if (o.status !== "delivered" || !o.refund_open) return h("div", { class: "card" }, h("h3", {}, "Refund not available"), h("p", { class: "muted" }, o.status !== "delivered" ? "Only delivered orders can be refunded." : "The refund window has closed."), back);
+  if (o.status !== "delivered" || !o.refund_open) return h("div", { class: "card" }, h("h3", {}, "Refund not available"), h("p", { class: "muted" }, o.status !== "delivered" ? "Only delivered orders can be refunded." : "Refund window closed"), back);
   const eligible = o.items.filter((i) => i.refundable && i.quantity - i.refund_qty > 0);
   if (!eligible.length) return h("div", { class: "card" }, h("h3", {}, "Nothing left to refund"), back);
   const pre = new URLSearchParams(location.search).get("item");

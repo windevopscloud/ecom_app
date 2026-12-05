@@ -72,6 +72,9 @@ def update(order_id: int, body: Update, _: dict = Depends(write_scope)) -> dict:
     owner = _owner(order_id)
     if owner is None:
         raise HTTPException(status_code=404, detail="delivery not found")
+    newest = shared_cassandra(KEYSPACE).execute("select status from delivery_events where delivery_id = %s limit 1", (order_id,)).one()
+    if newest and newest[0] == "delivered":
+        raise HTTPException(status_code=409, detail="the delivery is complete, its status cannot be changed")
     _add_event(order_id, body.status, body.location)
     publish("delivery.updated", {"order_id": order_id, "customer_id": owner, "status": body.status})
     return {"order_id": order_id, "status": body.status}
