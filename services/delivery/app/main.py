@@ -80,6 +80,17 @@ def update(order_id: int, body: Update, _: dict = Depends(write_scope)) -> dict:
     return {"order_id": order_id, "status": body.status}
 
 
+class Start(BaseModel):
+    customer_id: str
+
+
+@app.post("/api/delivery/{order_id}/start")
+def start(order_id: int, body: Start, _: dict = Depends(write_scope)) -> dict:
+    """For a paid order whose delivery never started (the order.paid message was lost). Safe to call twice."""
+    _on_order_paid("order.paid", {"order_id": order_id, "customer_id": body.customer_id})
+    return {"order_id": order_id, "status": "awaiting_pickup"}
+
+
 def _on_order_paid(key: str, body: dict) -> None:
     order_id = int(body["order_id"])
     if _owner(order_id) is not None:

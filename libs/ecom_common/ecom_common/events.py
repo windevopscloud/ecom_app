@@ -2,6 +2,7 @@
 Publish: short connection per message (low volume). Consume: a background thread per service with its own durable queue,
 reconnecting when the connection drops. A handler that raises is logged and the message is dropped (no retry loop)."""
 import json
+import os
 import logging
 import threading
 import time
@@ -31,6 +32,10 @@ def publish(routing_key: str, body: dict) -> None:
     log.info("published %s", routing_key)
 
 
+RETRIES = int(os.getenv("CONSUMER_RETRIES", "6"))          # tries per message before it is dropped
+RETRY_SECONDS = int(os.getenv("CONSUMER_RETRY_SECONDS", "10"))  # wait between tries
+
+
 def start_consumer(queue: str, routing_keys: list[str], handler: Callable[[str, dict], None]) -> threading.Thread:
     """Start a daemon thread that calls handler(routing_key, body) for each message."""
 
@@ -50,11 +55,25 @@ def start_consumer(queue: str, routing_keys: list[str], handler: Callable[[str, 
                         conn.process_data_events(0)  # keeps the heartbeat going on a quiet queue
                         continue
                     try:
-                        handler(method.routing_key, json.loads(raw))
-                        ch.basic_ack(method.delivery_tag)
-                    except Exception:
-                        log.exception("handler failed for %s, message dropped", method.routing_key)
+                        body = json.loads(raw)
+                    except ValueError:
+                        log.error("message on %s is not JSON, dropped", method.routing_key)
                         ch.basic_nack(method.delivery_tag, requeue=False)
+                        continue
+                    for attempt in range(1, RETRIES + 1):
+                        try:
+                            handler(method.routing_key, body)
+                            ch.basic_ack(method.delivery_tag)
+                            break
+                        except Exception:
+                            # a database that is still starting or restarting is the usual cause: wait and try the same message again
+                            if attempt < RETRIES:
+                                log.warning("handler failed for %s (try %s of %s), trying again in %ss", method.routing_key, attempt, RETRIES, RETRY_SECONDS, exc_info=True)
+                                conn.process_data_events(0)
+                                time.sleep(RETRY_SECONDS)
+                                continue
+                            log.exception("handler failed for %s after %s tries, message dropped", method.routing_key, RETRIES)
+                            ch.basic_nack(method.delivery_tag, requeue=False)
             except Exception as exc:
                 log.warning("consumer %s lost its connection (%s: %s), retrying in 10s", queue, type(exc).__name__, exc)
                 time.sleep(10)

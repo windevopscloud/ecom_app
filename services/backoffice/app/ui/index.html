@@ -125,9 +125,15 @@ const itemLines = (items) => h("div", {}, (items || []).map((i) => h("div", {}, 
 
 // ---- views ----
 // the delivery moves by itself (the delivery service stands in for the drivers) and the order follows it: staff only see where it is
-function deliveryControl(orderId) {
+function deliveryControl(o) {
   const now = h("span", { class: "muted" }, "...");
-  api("GET", "/api/delivery/" + orderId).then((d) => { now.textContent = d && d.status ? d.status.replace(/_/g, " ") : "not started"; }).catch(() => { now.textContent = ""; });
+  api("GET", "/api/delivery/" + o.id).then((d) => {
+    if (d && d.status) { now.textContent = d.status.replace(/_/g, " "); return; }
+    now.textContent = "not started ";
+    now.append(h("button", { class: "act", onclick: async () => {  // the order is paid but its delivery never started: start it by hand
+      try { await api("POST", `/api/delivery/${o.id}/start`, { customer_id: o.customer_id }); say("Delivery of order #" + o.id + " started"); show(); } catch (e) { say(e.message, "err"); }
+    } }, "Start delivery"));
+  }).catch(() => { now.textContent = ""; });
   return now;
 }
 
@@ -166,7 +172,7 @@ async function ordersView() {
       h("td", {}, "#" + o.id), h("td", {}, placed(o.created_at)), h("td", {}, who(o)), h("td", {}, o.status), h("td", {}, money(o.total_cents) + " " + o.currency),
       h("td", {}, itemLines(o.items)),
       h("td", {}, ["paid", "packed"].includes(o.status) ? cancel : h("span", { class: "muted" }, o.status === "shipped" ? "on its way" : "waiting for payment")),
-      h("td", {}, ["paid", "packed", "shipped"].includes(o.status) ? deliveryControl(o.id) : h("span", { class: "muted" }, "starts when paid"))));
+      h("td", {}, ["paid", "packed", "shipped"].includes(o.status) ? deliveryControl(o) : h("span", { class: "muted" }, "starts when paid"))));
   }
   return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Order", "Placed", "Customer", "Status", "Total", "Items", "Action", "Delivery"].map((t) => h("th", {}, t)))), body));
 }
