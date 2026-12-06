@@ -589,8 +589,10 @@ async function orderView(orderId) {
   const box = h("div", {});
   const fresh = new URLSearchParams(location.search).get("new") === "1";
   const FLOW = ["awaiting_pickup", "picked_up", "out_for_delivery", "delivered"];
+  let cartSynced = false;  // the cart is emptied when the payment is confirmed: read it again once, so the badge in the header shows 0
   const draw = async () => {
     const o = await api("GET", "/api/order/" + orderId);
+    if (!cartSynced && token() && !["pending", "created"].includes(o.status)) { cartSynced = true; loadCart().catch(() => { /* the badge updates on the next page */ }); }
     let events = [], delivery = null;
     try { events = await api("GET", `/api/order/${orderId}/events`); } catch (e) { /* history is optional */ }
     try { delivery = await api("GET", "/api/delivery/" + orderId); } catch (e) { /* starts when paid */ }

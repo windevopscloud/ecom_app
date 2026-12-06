@@ -22,3 +22,8 @@ autoscaling:
   maxReplicas: 3
   targetCPUUtilizationPercentage: 70
 nodeSelector: {}
+
+# Only the Istio ingress gateways, Prometheus and the pods of the ecom namespace may reach the services
+networkPolicy:
+  enabled: true
+  allowedNamespaces: ["istio-ingress-ext", "istio-ingress-int", "observability"]

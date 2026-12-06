@@ -28,6 +28,10 @@ autoscaling:
 pdb:
   enabled: true       # only rendered when the service runs 2 or more pods
 
+networkPolicy:
+  enabled: false      # deploy/values/common.yaml turns it on for every service
+  allowedNamespaces: []   # namespaces whose pods may call the service, besides the pods of its own namespace
+
 probes:
   livenessPath: /healthz
   readinessPath: /readyz

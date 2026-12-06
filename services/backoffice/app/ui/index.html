@@ -258,12 +258,12 @@ async function inventoryView() {
   const body = h("tbody");
   for (const s of rows) {
     const qty = h("input", { type: "number", min: "0", value: s.quantity, style: "width:90px" });
-    body.append(h("tr", {}, h("td", {}, s.product_id), h("td", {}, s.reserved), h("td", {}, s.available),
+    body.append(h("tr", {}, h("td", {}, s.name || h("span", { class: "muted" }, "-")), h("td", {}, s.category || h("span", { class: "muted" }, "-")), h("td", {}, s.product_id), h("td", {}, s.reserved), h("td", {}, s.available),
       h("td", {}, qty, " ", h("button", { class: "act", onclick: async () => {
         try { await api("PUT", "/api/inventory/stock/" + encodeURIComponent(s.product_id), { quantity: Number(qty.value) }); say("Stock of " + s.product_id + " saved"); show(); } catch (e) { say(e.message, "err"); }
       } }, "Save"))));
   }
-  return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Product", "Reserved", "Available", "Quantity"].map((t) => h("th", {}, t)))), body));
+  return h("div", { class: "card" }, h("table", {}, h("thead", {}, h("tr", {}, ["Item", "Category", "SKU", "Reserved", "Available", "Quantity"].map((t) => h("th", {}, t)))), body));
 }
 
 async function ticketsView() {

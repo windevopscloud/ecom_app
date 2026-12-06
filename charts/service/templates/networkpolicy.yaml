@@ -1,0 +1,28 @@
+{{- /* Who may reach this service's pods: pods of the same namespace and the namespaces listed in networkPolicy.allowedNamespaces
+       (the two Istio ingress gateways, Prometheus). Only incoming traffic is limited; kubelet health probes are not affected.
+       Needs network policy enforcement on the cluster (VPC CNI add-on setting), otherwise the object does nothing. */ -}}
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "service.name" . }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "service.selector" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+        {{- range .Values.networkPolicy.allowedNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.containerPort }}
+{{- end }}

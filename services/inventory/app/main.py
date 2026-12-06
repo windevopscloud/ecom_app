@@ -2,6 +2,7 @@
 
   consumes  order.created                    (ecom.order.events)      reserve the items, all or none
             order.cancelled, order.abandoned                          give the reserved stock back
+            product.upserted                 (ecom.catalog.events)    keep a copy of each product's name and category for the staff list
   publishes inventory.reserved / inventory.rejected (ecom.inventory.events)  the answer the order service waits for
 """
 import logging
@@ -13,7 +14,7 @@ from pydantic import BaseModel, Field
 from ecom_common import create_app
 from ecom_common.auth import staff
 from ecom_common.datastores import postgres_connection
-from ecom_common.kafka_events import INVENTORY_TOPIC, ORDER_TOPIC, publish_event, start_event_consumer
+from ecom_common.kafka_events import CATALOG_TOPIC, INVENTORY_TOPIC, ORDER_TOPIC, publish_event, start_event_consumer
 
 log = logging.getLogger("inventory")
 app = create_app("inventory")
@@ -52,8 +53,8 @@ def root() -> dict:
 @app.get("/api/inventory/stock")
 def list_stock(_: dict = Depends(who)) -> list[dict]:
     with postgres_connection() as c:
-        rows = c.execute("select product_id, quantity, reserved, quantity - reserved from stock order by product_id").fetchall()
-    return [{"product_id": r[0], "quantity": r[1], "reserved": r[2], "available": r[3]} for r in rows]
+        rows = c.execute("select product_id, quantity, reserved, quantity - reserved, name, category from stock order by product_id").fetchall()
+    return [{"product_id": r[0], "quantity": r[1], "reserved": r[2], "available": r[3], "name": r[4], "category": r[5]} for r in rows]
 
 
 @app.put("/api/inventory/stock/{product_id}")
@@ -118,3 +119,19 @@ def _on_order_event(event_type: str, data: dict) -> None:
 
 
 app.add_event_handler("startup", lambda: start_event_consumer("inventory", "orders", [ORDER_TOPIC], _on_order_event))
+
+
+def _on_catalog_event(event_type: str, data: dict) -> None:
+    """Keep the product's name and category next to its stock. A product the stock table does not know yet gets a row with 0 in stock."""
+    if event_type != "product.upserted":
+        return
+    with postgres_connection() as c:
+        c.execute(
+            "insert into stock (product_id, quantity, name, category) values (%s, 0, %s, %s) "
+            "on conflict (product_id) do update set name = excluded.name, category = excluded.category",
+            (data["id"], data.get("name"), data.get("category")),
+        )
+        c.commit()
+
+
+app.add_event_handler("startup", lambda: start_event_consumer("inventory", "products", [CATALOG_TOPIC], _on_catalog_event))

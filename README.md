@@ -45,7 +45,7 @@ Runner needs: Docker, AWS CLI, kubectl, helm, and access to the EKS cluster
 | cart | the customer's cart | Redis | Kafka: consumes `product.upserted` (keeps a copy of name, category and price in Redis) |
 | order | place order from the cart, my orders, staff: all orders and status | PostgreSQL, Cassandra history | Kafka: publishes `order.created`, `order.confirmed`, `order.cancelled`, `order.abandoned`, `refund.requested`; consumes `inventory.reserved/rejected`, `payment.succeeded/failed`, `refund.completed/failed`. RabbitMQ: publishes `order.paid`, `order.status`, `order.refund`; consumes `delivery.updated` |
 | payment | Stripe PaymentIntent, `POST /webhooks/stripe` (signature checked) | PostgreSQL | Kafka: consumes `order.confirmed`, `refund.requested`; publishes `payment.succeeded`, `payment.failed`, `refund.completed`, `refund.failed` |
-| inventory | staff: stock levels | PostgreSQL | Kafka: consumes `order.created`, `order.cancelled`, `order.abandoned`; publishes `inventory.reserved`, `inventory.rejected` |
+| inventory | staff: stock levels | PostgreSQL | Kafka: consumes `order.created`, `order.cancelled`, `order.abandoned`, `product.upserted` (name and category for the staff stock list); publishes `inventory.reserved`, `inventory.rejected` |
 | delivery | customer timeline, staff status | Cassandra | RabbitMQ: consumes `order.paid`, `order.status`; publishes `delivery.updated` |
 | driver | staff: driver locations | Cassandra | |
 | notification | staff: history, send; logs one line per event (no real email yet) | MongoDB templates, Cassandra log | Kafka: `order.confirmed`, `payment.failed`; RabbitMQ: `order.paid`, `order.status`, `delivery.updated` |
