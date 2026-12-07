@@ -6,3 +6,8 @@ env:
   MONGO_DB: ecom_notification
   RABBITMQ_SECRET_NAME: ecom/dev/rabbitmq/notification
   CASSANDRA_SECRET_NAME: ecom/dev/cassandra/notification
+  # e-mail to customers through Amazon SES: the sender must be a verified SES identity and the same address as ses_from_address in dev.tfvars
+  # (empty = nothing is sent, the notification is only logged)
+  SES_FROM: no-reply@windevopscloud.com
+  SHOP_NAME: Ecom Shop
+  SHOP_URL: https://ecom.windevopscloud.com/shop
