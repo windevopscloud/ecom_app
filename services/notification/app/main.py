@@ -2,7 +2,7 @@
 (notification_log). The subject comes from a template in MongoDB (templates collection; defaults are stored on first use).
 No email or SMS is sent yet: the status is "logged"; plugging in Amazon SES or SNS would go in send().
 
-  consumes (RabbitMQ)  order.paid, order.status, delivery.updated
+  consumes (RabbitMQ)  order.paid, order.status, order.refund, delivery.updated
            (Kafka)     order.confirmed (the "we received your order" message), payment.failed
 """
 import logging
@@ -29,6 +29,14 @@ DEFAULT_TEMPLATES = {
     "order.status": "Your order #{order_id} is now {status}",
     "payment.failed": "Payment for order #{order_id} failed, please try again",
     "delivery.updated": "Delivery of order #{order_id}: {status}",
+    "refund.requested": "We received your refund request of {amount} for order #{order_id}",
+    "refund.received": "Your refund request for order #{order_id} is accepted: we are reviewing it",
+    "refund.approved": "Your refund request for order #{order_id} is approved",
+    "refund.rejected": "Your refund request for order #{order_id} was not approved",
+    "refund.returning": "The item from order #{order_id} is on its way back to you",
+    "refund.returned": "The item from order #{order_id} was returned to you",
+    "refund.refunding": "Your refund of {amount} for order #{order_id} is being sent to your card",
+    "refund.refunded": "Your refund of {amount} for order #{order_id} was sent to your card",
 }
 
 
@@ -56,9 +64,13 @@ def _on_event(key: str, body: dict) -> None:
     customer_id = body.get("customer_id")
     if not customer_id:
         return
+    if key == "order.refund":
+        key = "refund." + str(body.get("status", ""))  # one template per refund state
     doc = _templates().find_one({"_id": key})
     template = doc["subject"] if doc else DEFAULT_TEMPLATES.get(key, key)
-    send(customer_id, template.format(**{"order_id": body.get("order_id", "?"), "status": body.get("status", "")}))
+    cents = body.get("amount_cents")
+    amount = "{:,.2f} USD".format(cents / 100) if isinstance(cents, (int, float)) else ""
+    send(customer_id, template.format(**{"order_id": body.get("order_id", "?"), "status": body.get("status", ""), "amount": amount}))
 
 
 @app.get("/api/notification")
@@ -88,5 +100,5 @@ def _on_kafka_event(event_type: str, body: dict) -> None:
         _on_event("payment.failed", body)
 
 
-app.add_event_handler("startup", lambda: start_consumer("notification.q", ["order.paid", "order.status", "delivery.updated"], _on_event))
+app.add_event_handler("startup", lambda: start_consumer("notification.q", ["order.paid", "order.status", "order.refund", "delivery.updated"], _on_event))
 app.add_event_handler("startup", lambda: start_event_consumer("notification", "events", [ORDER_TOPIC, PAYMENT_TOPIC], _on_kafka_event))

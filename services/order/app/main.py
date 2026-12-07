@@ -339,6 +339,7 @@ def request_refund(order_id: int, body: RefundRequest, c: dict = Depends(place_s
               "status": "requested", "requested_at": now, "history": [{"status": "requested", "at": now}]}
     _save_refunds(order_id, o["refunds"] + [refund])
     _event(order_id, "refund_requested", {"refund_id": refund["id"], "amount_cents": refund["amount_cents"]})
+    publish("order.refund", {"order_id": order_id, "customer_id": o["customer_id"], "refund_id": refund["id"], "status": "requested", "amount_cents": refund["amount_cents"]})
     with postgres_connection() as db:
         return _order(db, order_id)
 
@@ -378,8 +379,7 @@ def change_refund(order_id: int, refund_id: str, body: RefundStatus, _: dict = D
             _save_refunds(order_id, refunds)
             raise HTTPException(status_code=502, detail="the refund could not be started, try again")
     _event(order_id, "refund_" + new, {"refund_id": r["id"], "amount_cents": r["amount_cents"]})
-    if new != "refunding":
-        publish("order.refund", {"order_id": order_id, "customer_id": o["customer_id"], "refund_id": r["id"], "status": new, "amount_cents": r["amount_cents"]})
+    publish("order.refund", {"order_id": order_id, "customer_id": o["customer_id"], "refund_id": r["id"], "status": new, "amount_cents": r["amount_cents"]})
     return {"order_id": order_id, "refund": r}
 
 
@@ -461,6 +461,10 @@ def _on_kafka_event(event_type: str, body: dict) -> None:
             changed = cur.rowcount
         if changed:
             _event(order_id, "rejected", {"reason": reason})
+            with postgres_connection() as db:
+                o = _order(db, order_id)
+            if o and o.get("customer_id"):
+                publish("order.status", {"order_id": order_id, "customer_id": o["customer_id"], "status": "rejected"})
     elif event_type == "payment.succeeded":
         with postgres_connection() as db:
             cur = db.execute("update orders set status = 'paid', updated_at = now() where id = %s and status = 'created'", (order_id,))
@@ -524,8 +528,10 @@ def _advance_returns() -> int:
         ids = [r[0] for r in db.execute("select id from orders where refunds like %s", ('%"returning"%',)).fetchall()]
     for oid in ids:
         with postgres_connection() as db:
-            row = db.execute("select refunds from orders where id = %s for update", (oid,)).fetchone()  # the lock keeps two replicas from moving it twice
+            row = db.execute("select refunds, customer_id from orders where id = %s for update", (oid,)).fetchone()  # the lock keeps two replicas from moving it twice
             refunds = json.loads(row[0]) if row and row[0] else []
+            customer = row[1] if row else None
+            returned = []
             changed = False
             for r in refunds:
                 if r["status"] != "returning":
@@ -540,11 +546,15 @@ def _advance_returns() -> int:
                     r["status"] = "returned"
                     r["history"].append({"status": "returned", "at": now})
                     _event(oid, "refund_returned", {"refund_id": r["id"], "amount_cents": r["amount_cents"]})
+                    returned.append(r)
                 changed = True
                 moved += 1
             if changed:
                 db.execute("update orders set refunds = %s where id = %s", (json.dumps(refunds), oid))
             db.commit()
+        for r in returned:  # after the commit and the lock: the message is only sent for a saved change
+            if customer:
+                publish("order.refund", {"order_id": oid, "customer_id": customer, "refund_id": r["id"], "status": "returned", "amount_cents": r["amount_cents"]})
     return moved
 
 
